@@ -12,8 +12,8 @@
 | :--- | :--- | :--- |
 | **Windows（安装版）** | `ShiyeBiji-Windows-Setup-*.exe` | 标准安装向导，自动创建桌面快捷方式 |
 | **Windows（便携版）** | `ShiyeBiji-Windows-Portable-*.exe` | 免安装，双击即用，笔记自动持久保存 |
-| **macOS（M1 / M2 / M3 / M4 芯片）** | `ShiyeBiji-macOS-arm64-*.dmg` | 适用于 2020 年底及之后的 Apple Silicon Mac |
-| **macOS（Intel 芯片）** | `ShiyeBiji-macOS-x64-*.dmg` | 适用于较早的 Intel 处理器 Mac |
+| **macOS（M1 / M2 / M3 / M4 芯片）** | `ShiyeBiji-macOS-AppleSilicon-*.dmg` | 适用于 2020 年底及之后的 Apple Silicon Mac |
+| **macOS（Intel 芯片）** | `ShiyeBiji-macOS-Intel-*.dmg` | 适用于较早的 Intel 处理器 Mac |
 
 ---
 
