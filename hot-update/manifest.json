@@ -1,9 +1,9 @@
 {
-  "version": "1.2.4",
+  "version": "1.2.5",
   "minShellVersion": "1.1.0",
-  "bundleFile": "web-bundle-1.2.4.json.gz",
-  "sha256": "2b292b384a5d6050263daa2f733f6fb45df839ffc5266284e9459413d4bc9654",
-  "size": 1020825,
+  "bundleFile": "web-bundle-1.2.5.json.gz",
+  "sha256": "b588dc9035fd7cd226f8a69ce3ad030879bbbcc26de003d95a6edc39ec38aae4",
+  "size": 1023693,
   "notes": "新版本已准备就绪，点击立即生效即可完成更新。",
-  "publishedAt": "2026-12-20T09:01:03.134Z"
+  "publishedAt": "2026-12-20T12:30:07.624Z"
 }
