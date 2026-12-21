@@ -1,33 +1,33 @@
 {
-  "version": "1.7.0",
+  "version": "1.8.0",
   "minShellVersion": "1.1.0",
-  "recommendedShellVersion": "1.7.0",
+  "recommendedShellVersion": "1.8.0",
   "releaseUrl": "https://github.com/YMY59693676/shiyebiji-releases/releases/latest",
-  "bundleFile": "web-bundle-1.7.0.json.gz",
-  "sha256": "d36ec015fe1dfe4495bf7310ae558b971ded6a1210f81c6783ac87589e27e1bf",
-  "size": 1077934,
+  "bundleFile": "web-bundle-1.8.0.json.gz",
+  "sha256": "439929966f14c665649465ebada83918dc02fa9bdce7e9ee860c78e76dcde74f",
+  "size": 1089602,
   "installers": {
     "win-portable": {
-      "file": "ShiyeBiji-Windows-Portable-1.7.0.exe",
-      "size": 100238483,
-      "sha256": "a39e9e916d512b15a273aea744d125abaf1b94ab9e95a6f65700f40dee12540e"
+      "file": "ShiyeBiji-Windows-Portable-1.8.0.exe",
+      "size": 100245925,
+      "sha256": "047b1dff120f0d39cb230ea7a49e75ae1982777ecedde9843d817ecca72212cb"
     },
     "win-setup": {
-      "file": "ShiyeBiji-Windows-Setup-1.7.0.exe",
-      "size": 108285861,
-      "sha256": "b2664f445922130c2f4e0d9f1e6fda0457503774aa1927a73381332115371fa7"
+      "file": "ShiyeBiji-Windows-Setup-1.8.0.exe",
+      "size": 108292023,
+      "sha256": "40c6e5c26a9ccbc6a6beab27b5dad527eee7bbbaf259b0dade4518a4f7896dc9"
     },
     "mac-arm64": {
-      "file": "ShiyeBiji-macOS-AppleSilicon-1.7.0.dmg",
-      "size": 122758434,
-      "sha256": "ba9e7333ae972f136320f540b8280ec0412f6aeb30cf9166ee96e46a4071f2ce"
+      "file": "ShiyeBiji-macOS-AppleSilicon-1.8.0.dmg",
+      "size": 122762557,
+      "sha256": "fe9269fcd191e8400ca5c093b85d244964b9cadcb0fa0e4addbd57a13ae51905"
     },
     "mac-x64": {
-      "file": "ShiyeBiji-macOS-Intel-1.7.0.dmg",
-      "size": 143021770,
-      "sha256": "a2d11603655703aa5360f05131188b5d78bcc759eea96c5926065749e350a02f"
+      "file": "ShiyeBiji-macOS-Intel-1.8.0.dmg",
+      "size": 142995349,
+      "sha256": "d775b13260c84bc40c9eb4518458723e76f43e37307e48cbf72c5dcc8eddb2ab"
     }
   },
   "notes": "新版本已准备就绪，支持软件内后台下载客户端并一键覆盖安装。",
-  "publishedAt": "2026-12-21T08:21:51.930Z"
+  "publishedAt": "2026-12-21T08:37:06.679Z"
 }
