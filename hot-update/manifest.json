@@ -1,11 +1,11 @@
 {
-  "version": "1.5.0",
+  "version": "1.5.1",
   "minShellVersion": "1.1.0",
-  "recommendedShellVersion": "1.5.0",
+  "recommendedShellVersion": "1.5.1",
   "releaseUrl": "https://github.com/YMY59693676/shiyebiji-releases/releases/latest",
-  "bundleFile": "web-bundle-1.5.0.json.gz",
-  "sha256": "0c8ef0d6a52a960b9dd1ac7225ec943da2f1be2ec3f51c60bb78e3d7f103f75a",
-  "size": 1057685,
+  "bundleFile": "web-bundle-1.5.1.json.gz",
+  "sha256": "ac38be601a30d367bab0e076db96b71ba1db0453fc12657fe4170c4ff35174c9",
+  "size": 1060210,
   "notes": "新版本已准备就绪，点击立即生效即可完成更新。",
-  "publishedAt": "2026-12-21T06:07:17.216Z"
+  "publishedAt": "2026-12-21T06:30:38.140Z"
 }
