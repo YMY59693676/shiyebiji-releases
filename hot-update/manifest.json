@@ -1,33 +1,33 @@
 {
-  "version": "1.8.1",
+  "version": "1.8.2",
   "minShellVersion": "1.1.0",
-  "recommendedShellVersion": "1.8.1",
+  "recommendedShellVersion": "1.8.2",
   "releaseUrl": "https://github.com/YMY59693676/shiyebiji-releases/releases/latest",
-  "bundleFile": "web-bundle-1.8.1.json.gz",
-  "sha256": "1b4f596ee4bf529df9bf0a19d7f6730650c00ebf350f6c4c2de59f1e227342b0",
+  "bundleFile": "web-bundle-1.8.2.json.gz",
+  "sha256": "0cab6c54d2a9be5a81c16dc83555c4bef9d3cec723806ad775e48b30e913080e",
   "size": 1089611,
   "installers": {
     "win-portable": {
-      "file": "ShiyeBiji-Windows-Portable-1.8.1.exe",
-      "size": 100246945,
-      "sha256": "30d15c790cf04b25a4b98f977b05839781580458116fbd894c62932b82e2076f"
+      "file": "ShiyeBiji-Windows-Portable-1.8.2.exe",
+      "size": 100876020,
+      "sha256": "3116486853a64db0d5495b5199832559f4530a4842fbc7dd5995c87779ecea1b"
     },
     "win-setup": {
-      "file": "ShiyeBiji-Windows-Setup-1.8.1.exe",
-      "size": 108292538,
-      "sha256": "0b6ac40cb95a00eadc44f1c9c0603389eb14f147ef83e9fa3a3ee9f6c7e29504"
+      "file": "ShiyeBiji-Windows-Setup-1.8.2.exe",
+      "size": 108975160,
+      "sha256": "86efe598ed4f77140f4d6854634a8252ad8c7c031f171fd1b09beeae46314745"
     },
     "mac-arm64": {
-      "file": "ShiyeBiji-macOS-AppleSilicon-1.8.1.dmg",
-      "size": 122764823,
-      "sha256": "6cab475bb32c3706f02aab2cbae34851e51c09c3f360ea69899667a607029bd3"
+      "file": "ShiyeBiji-macOS-AppleSilicon-1.8.2.dmg",
+      "size": 126019458,
+      "sha256": "e148db6cfb7e83693fa4adcf79a57ba64965d2dc47f94a61bef8b81f9e55c889"
     },
     "mac-x64": {
-      "file": "ShiyeBiji-macOS-Intel-1.8.1.dmg",
-      "size": 142998436,
-      "sha256": "f2c04bbe674530c7b73bb88b6a6de658b95a81a7660b56ed73e7527fea4406ff"
+      "file": "ShiyeBiji-macOS-Intel-1.8.2.dmg",
+      "size": 146280620,
+      "sha256": "fde7f6a5f14abd92fc87999a115be9bfb9b4b31533807dca3f7676885df5a5f5"
     }
   },
   "notes": "新版本已准备就绪，支持软件内后台下载客户端并一键覆盖安装。",
-  "publishedAt": "2026-12-21T09:14:36.513Z"
+  "publishedAt": "2026-12-21T12:01:56.220Z"
 }
