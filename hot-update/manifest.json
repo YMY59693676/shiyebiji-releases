@@ -1,33 +1,33 @@
 {
-  "version": "1.8.2",
+  "version": "1.8.5",
   "minShellVersion": "1.1.0",
-  "recommendedShellVersion": "1.8.2",
+  "recommendedShellVersion": "1.8.5",
   "releaseUrl": "https://github.com/YMY59693676/shiyebiji-releases/releases/latest",
-  "bundleFile": "web-bundle-1.8.2.json.gz",
-  "sha256": "0cab6c54d2a9be5a81c16dc83555c4bef9d3cec723806ad775e48b30e913080e",
-  "size": 1089611,
+  "bundleFile": "web-bundle-1.8.5.json.gz",
+  "sha256": "427d074474e8f2c5173f4c7158dd824af8e80eb04c331ebdb887cafcb8d4f470",
+  "size": 1092114,
   "installers": {
-    "win-portable": {
-      "file": "ShiyeBiji-Windows-Portable-1.8.2.exe",
-      "size": 100876020,
-      "sha256": "3116486853a64db0d5495b5199832559f4530a4842fbc7dd5995c87779ecea1b"
-    },
-    "win-setup": {
-      "file": "ShiyeBiji-Windows-Setup-1.8.2.exe",
-      "size": 108975160,
-      "sha256": "86efe598ed4f77140f4d6854634a8252ad8c7c031f171fd1b09beeae46314745"
-    },
     "mac-arm64": {
-      "file": "ShiyeBiji-macOS-AppleSilicon-1.8.2.dmg",
-      "size": 126019458,
-      "sha256": "e148db6cfb7e83693fa4adcf79a57ba64965d2dc47f94a61bef8b81f9e55c889"
+      "file": "ShiyeBiji-macOS-AppleSilicon-1.8.5.dmg",
+      "size": 126021800,
+      "sha256": "9691298a76ac756c854310517218bfed97d0eabc4d9405ecfd69500ecf2024a8"
     },
     "mac-x64": {
-      "file": "ShiyeBiji-macOS-Intel-1.8.2.dmg",
-      "size": 146280620,
-      "sha256": "fde7f6a5f14abd92fc87999a115be9bfb9b4b31533807dca3f7676885df5a5f5"
+      "file": "ShiyeBiji-macOS-Intel-1.8.5.dmg",
+      "size": 146280457,
+      "sha256": "fd1fddda8f4cc99e6c9d469af56c3c803ca7a081a23d5f6c0bfd15769a012d8a"
+    },
+    "win-portable": {
+      "file": "ShiyeBiji-Windows-Portable-1.8.5.exe",
+      "size": 100884024,
+      "sha256": "5f153788c048f2f02e4b679541b23449dbcb2aff6d098289e0ff1036255ccbce"
+    },
+    "win-setup": {
+      "file": "ShiyeBiji-Windows-Setup-1.8.5.exe",
+      "size": 108978503,
+      "sha256": "d5332889feb7dfe640548c4b4d6b36c5a200baab5de2c130a91134e420229123"
     }
   },
   "notes": "新版本已准备就绪，支持软件内后台下载客户端并一键覆盖安装。",
-  "publishedAt": "2026-12-21T12:01:56.220Z"
+  "publishedAt": "2026-12-22T08:57:09.358Z"
 }
