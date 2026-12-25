@@ -1,4 +1,4 @@
-const CACHE_NAME = "shiyebiji-pwa-v1.13.1";
+const CACHE_NAME = "shiyebiji-pwa-v1.13.2";
 const CORE_ASSETS = [
   "./",
   "./index.html",
@@ -39,12 +39,13 @@ const CORE_ASSETS = [
 ];
 
 self.addEventListener("install", event => {
-  event.waitUntil(
-    caches.open(CACHE_NAME)
-      .then(cache => cache.addAll(CORE_ASSETS))
-      .then(() => self.skipWaiting())
-      .catch(() => self.skipWaiting())
-  );
+  event.waitUntil((async () => {
+    try {
+      const cache = await caches.open(CACHE_NAME);
+      await Promise.allSettled(CORE_ASSETS.map(url => cache.add(url)));
+    } catch {}
+    await self.skipWaiting();
+  })());
 });
 
 self.addEventListener("activate", event => {
@@ -60,28 +61,44 @@ self.addEventListener("fetch", event => {
   if (req.method !== "GET") return;
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
-  // Network-first with 3.5s weak-network timeout so mobile offline/stalled connections fall back to cache promptly;
-  // only navigate requests fall back to index.html so missing subresources never return HTML.
   event.respondWith((async () => {
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 3500);
-    try {
-      const resp = await fetch(req, { cache: "no-cache", signal: ctrl.signal });
-      clearTimeout(timer);
-      if (resp && resp.ok && resp.type === "basic") {
-        const copy = resp.clone();
-        caches.open(CACHE_NAME).then(cache => cache.put(req, copy)).catch(() => {});
+    const cached = await caches.match(req);
+    // Only enforce a 3.5s weak-network timeout when a cached copy ALREADY exists to fall back to.
+    // On first load (cache miss), never abort app.js/CSS at 3.5s — allow full download with retry!
+    if (cached) {
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 3500);
+      try {
+        const resp = await fetch(req, { cache: "no-cache", signal: ctrl.signal });
+        clearTimeout(timer);
+        if (resp && resp.ok && resp.type === "basic") {
+          const copy = resp.clone();
+          caches.open(CACHE_NAME).then(cache => cache.put(req, copy)).catch(() => {});
+        }
+        return resp;
+      } catch {
+        clearTimeout(timer);
+        return cached;
       }
-      return resp;
-    } catch {
-      clearTimeout(timer);
-      const hit = await caches.match(req);
-      if (hit) return hit;
-      if (req.mode === "navigate") {
-        const fallbackDoc = await caches.match("./index.html");
-        if (fallbackDoc) return fallbackDoc;
-      }
-      return Response.error();
     }
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const resp = await fetch(req, { cache: "no-cache" });
+        if (resp && resp.ok && resp.type === "basic") {
+          const copy = resp.clone();
+          caches.open(CACHE_NAME).then(cache => cache.put(req, copy)).catch(() => {});
+        }
+        return resp;
+      } catch {
+        if (attempt === 0) await new Promise(r => setTimeout(r, 400));
+      }
+    }
+    const lateHit = await caches.match(req);
+    if (lateHit) return lateHit;
+    if (req.mode === "navigate") {
+      const fallbackDoc = await caches.match("./index.html");
+      if (fallbackDoc) return fallbackDoc;
+    }
+    return Response.error();
   })());
 });

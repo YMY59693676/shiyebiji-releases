@@ -2985,15 +2985,29 @@ function playSplash() {
   if (!splash) return;
   clearTimeout(splashLeaveTimer);
   clearTimeout(splashHideTimer);
+  if (typeof __webGateRequiresLockNow !== "undefined" && __webGateRequiresLockNow) {
+    dismissSplash(true);
+    return;
+  }
+  const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches;
+  const totalMs = reduced ? 900 : 2580;
+  const elapsed = typeof performance?.now === "function" ? performance.now() : 0;
+  // On slower mobile first loads, the static CSS splash animation has already played while scripts downloaded;
+  // dismiss smoothly instead of restarting the animation or stalling on the empty dot-grid background.
+  if (elapsed >= totalMs - 320) {
+    dismissSplash(false);
+    return;
+  }
   splash.classList.remove("leaving");
   splash.hidden = false;
-  splash.querySelectorAll(".splash-char").forEach(node => {
-    node.style.animation = "none";
-    void node.offsetWidth;
-    node.style.animation = "";
-  });
-  const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches;
-  splashLeaveTimer = setTimeout(() => dismissSplash(false), reduced ? 900 : 2580);
+  if (elapsed < 350) {
+    splash.querySelectorAll(".splash-char").forEach(node => {
+      node.style.animation = "none";
+      void node.offsetWidth;
+      node.style.animation = "";
+    });
+  }
+  splashLeaveTimer = setTimeout(() => dismissSplash(false), Math.max(380, Math.round(totalMs - elapsed)));
 }
 
 /* ===== Page 3: Standalone 3-Column Global Assets Archive Workbench ===== */
