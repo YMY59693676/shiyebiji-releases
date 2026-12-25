@@ -1,0 +1,231 @@
+/* The four homepage proposals share the same files and actions. */
+#home[data-variant] {
+  background: #fcfcf8;
+  --line: #e3e5dc;
+  --surface: #fcfcf8;
+  --rail: #f5f6f0;
+  --tint: #e9eee5;
+}
+#home[data-variant] .library { padding-bottom: 124px; }
+#home[data-variant] .library-card { transition: border-color .15s, background-color .15s; }
+#home[data-variant] .library-card .card-open:hover { background: transparent; }
+#home[data-variant] .brand { white-space: nowrap; }
+#home[data-variant] .library-actions { min-width: 0; }
+#home[data-variant] .search { min-width: 0; }
+#home[data-variant] .search input { min-width: 0; }
+.home-variants {
+  position: fixed; z-index: 4; left: 50%; bottom: 22px; transform: translateX(-50%);
+  display: flex; align-items: center; gap: 4px; max-width: calc(100vw - 24px);
+  padding: 5px; border: 1px solid #d8ddd2; border-radius: 12px;
+  background: #fffff9f5; box-shadow: 0 5px 22px #35413113;
+}
+.home-variants-label { padding: 0 11px; color: var(--muted); font-size: 12px; white-space: nowrap; }
+.home-variants button { min-height: 36px; padding: 6px 12px; border: 0; background: transparent; font-size: 12px; white-space: nowrap; }
+.home-variants button[aria-pressed="true"] { background: #e7ede2; color: #354d37; }
+
+/* 01 — A quiet sidebar keeps the gallery in view. */
+#home[data-variant="1"] { grid-template-columns: 184px minmax(0, 1fr); }
+#home[data-variant="1"] .sidebar { background: transparent; padding: 42px 15px; }
+#home[data-variant="1"] .brand { font: 600 18px/1.5 "Microsoft YaHei", "PingFang SC", sans-serif; padding: 0 8px 45px; gap: 8px; }
+#home[data-variant="1"] .brand svg { width: 21px; height: 21px; }
+#home[data-variant="1"] nav { gap: 8px; }
+#home[data-variant="1"] nav button { font-size: 13px; min-height: 43px; }
+#home[data-variant="1"] .library { max-width: 1320px; padding-top: 48px; }
+#home[data-variant="1"] .library-header { margin-bottom: 35px; }
+#home[data-variant="1"] .library-header h1 { font: 500 29px/1.4 "Microsoft YaHei", "PingFang SC", sans-serif; }
+#home[data-variant="1"] .resume { padding: 0 0 26px; grid-template-columns: 1fr auto; background: transparent; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; }
+#home[data-variant="1"] .resume > .cover { display: none; }
+#home[data-variant="1"] .resume h2 { display: inline; margin-left: 14px; font-size: 19px; }
+#home[data-variant="1"] .resume p { display: none; }
+#home[data-variant="1"] .resume small { font-size: 12px; }
+#home[data-variant="1"] .resume > button { font-size: 12px; min-height: 36px; border-radius: 6px; }
+#home[data-variant="1"] .library-toolbar { margin: 26px 0 20px; }
+#home[data-variant="1"] .board-grid { gap: 26px; }
+#home[data-variant="1"] .library-card { border-color: transparent; border-radius: 0; background: transparent; }
+#home[data-variant="1"] .library-card .cover { border-radius: 8px; height: 172px; }
+#home[data-variant="1"] .card-info { padding: 15px 39px 12px 1px; }
+#home[data-variant="1"] .card-info h3 { font: 500 16px/1.5 "Microsoft YaHei", "PingFang SC", sans-serif; }
+#home[data-variant="1"] .card-info p { font-size: 12px; }
+#home[data-variant="1"] .card-more { bottom: 13px; right: 0; }
+#home[data-variant="1"] .list { gap: 0; }
+#home[data-variant="1"] .list .library-card { border-bottom-color: var(--line); }
+#home[data-variant="1"] .list .cover { width: 94px; height: 76px; margin: 10px 17px 10px 0; }
+#home[data-variant="1"] .list .card-more { bottom: 28px; }
+
+/* 02 — A centered personal desk, with generous space around the files. */
+#home[data-variant="2"] { display: block; }
+#home[data-variant="2"] .sidebar { padding: 30px 24px 0; border: 0; background: transparent; display: grid; justify-items: center; gap: 19px; }
+#home[data-variant="2"] .brand { padding: 0; font-size: 18px; }
+#home[data-variant="2"] .brand svg { width: 21px; height: 21px; }
+#home[data-variant="2"] nav { display: flex; gap: 16px; }
+#home[data-variant="2"] nav button { min-height: 36px; font-size: 12px; padding: 6px 12px; }
+#home[data-variant="2"] nav svg { width: 15px; height: 15px; }
+#home[data-variant="2"] .library { max-width: 1120px; padding-top: 58px; }
+#home[data-variant="2"] .library-header { flex-direction: column; gap: 27px; margin-bottom: 38px; }
+#home[data-variant="2"] .library-header h1 { font-size: 42px; font-weight: 400; letter-spacing: .02em; }
+#home[data-variant="2"] .library-header .library-actions { width: min(100%, 540px); }
+#home[data-variant="2"] .search { flex: 1; background: #f3f4ec; border-color: transparent; }
+#home[data-variant="2"] .search input { width: 100%; }
+#home[data-variant="2"] .resume { grid-template-columns: 76px 1fr auto; gap: 17px; padding: 14px 18px; background: #f2f4ec; border-color: transparent; border-radius: 7px; }
+#home[data-variant="2"] .resume .cover { height: 62px; border-radius: 4px; }
+#home[data-variant="2"] .resume .cover-paper span { font-size: 12px; padding: 5px; }
+#home[data-variant="2"] .resume small { font-size: 12px; }
+#home[data-variant="2"] .resume h2 { margin: 2px 0; font-size: 20px; font-weight: 400; }
+#home[data-variant="2"] .resume p { font-size: 12px; }
+#home[data-variant="2"] .resume > button { background: transparent; border-color: #d4dccd; font-size: 12px; }
+#home[data-variant="2"] .library-toolbar { margin: 34px 0 18px; }
+#home[data-variant="2"] .board-grid { gap: 28px; }
+#home[data-variant="2"] .library-card { border: 0; border-radius: 0; background: transparent; }
+#home[data-variant="2"] .library-card .cover { height: 188px; border-radius: 5px; }
+#home[data-variant="2"] .card-info { padding: 17px 36px 16px 2px; }
+#home[data-variant="2"] .card-info h3 { font-size: 21px; font-weight: 400; margin-bottom: 7px; }
+#home[data-variant="2"] .card-info p { font-size: 12px; }
+#home[data-variant="2"] .card-more { bottom: 19px; right: 0; }
+#home[data-variant="2"] .list { gap: 8px; }
+#home[data-variant="2"] .list .library-card { border-bottom: 1px solid var(--line); }
+#home[data-variant="2"] .list .cover { width: 108px; height: 76px; margin: 8px 18px 14px 0; }
+#home[data-variant="2"] .list .card-more { bottom: 29px; }
+
+/* 03 — A top navigation and a small continuation shelf. */
+#home[data-variant="3"] { display: block; background: #f8f9f3; }
+#home[data-variant="3"] .sidebar { padding: 20px clamp(24px, 5vw, 80px); display: flex; align-items: center; justify-content: space-between; gap: 24px; background: #fcfcf8; border: 0; border-bottom: 1px solid var(--line); }
+#home[data-variant="3"] .brand { padding: 0; font: 600 18px/1.5 "Microsoft YaHei", "PingFang SC", sans-serif; }
+#home[data-variant="3"] nav { display: flex; gap: 8px; }
+#home[data-variant="3"] nav button { min-height: 35px; font-size: 12px; }
+#home[data-variant="3"] .library { max-width: 1440px; display: grid; grid-template-columns: 250px minmax(0, 1fr); gap: 0 30px; padding-top: 43px; }
+#home[data-variant="3"] .library-header { grid-column: 1 / -1; margin-bottom: 38px; }
+#home[data-variant="3"] .library-header h1 { font: 500 28px/1.4 "Microsoft YaHei", "PingFang SC", sans-serif; }
+#home[data-variant="3"] #resume { grid-column: 1; grid-row: 2 / 4; }
+#home[data-variant="3"] .resume { display: flex; flex-direction: column; align-items: stretch; gap: 17px; padding: 16px; background: #eef1e6; border: 0; border-radius: 8px; }
+#home[data-variant="3"] .resume .cover { height: 172px; }
+#home[data-variant="3"] .resume small { font-size: 12px; }
+#home[data-variant="3"] .resume h2 { margin: 7px 0; font-size: 22px; }
+#home[data-variant="3"] .resume p { font-size: 12px; }
+#home[data-variant="3"] .resume > button { width: 100%; font-size: 12px; background: #fcfcf8; }
+#home[data-variant="3"] .library-toolbar { grid-column: 2; margin: -3px 0 18px; }
+#home[data-variant="3"] #boards { grid-column: 2; align-self: start; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; }
+#home[data-variant="3"] .library-card { border: 1px solid #e4e7dc; border-radius: 7px; background: #fcfcf8; }
+#home[data-variant="3"] .library-card .cover { height: 130px; }
+#home[data-variant="3"] .card-info { padding: 14px 41px 16px 14px; }
+#home[data-variant="3"] .card-info h3 { font: 500 15px/1.5 "Microsoft YaHei", "PingFang SC", sans-serif; }
+#home[data-variant="3"] .card-info p { font-size: 12px; }
+#home[data-variant="3"] .card-more { right: 5px; bottom: 17px; }
+#home[data-variant="3"] #boards.list { grid-template-columns: 1fr; gap: 10px; }
+#home[data-variant="3"] .list .cover { width: 100px; height: 84px; }
+#home[data-variant="3"] .list .card-more { bottom: 23px; }
+#home[data-variant="3"] .library:has(> #resume:empty) { grid-template-columns: 1fr; }
+#home[data-variant="3"] .library:has(> #resume:empty) .library-toolbar,
+#home[data-variant="3"] .library:has(> #resume:empty) #boards { grid-column: 1; }
+#home[data-variant="3"] .library:has(> #resume:empty) #boards:not(.list) { grid-template-columns: repeat(auto-fit, minmax(min(245px, 100%), 1fr)); }
+
+/* 04 — A compact file index with small paper samples. */
+#home[data-variant="4"] { grid-template-columns: 188px minmax(0, 1fr); background: #fdfdf9; }
+#home[data-variant="4"] .sidebar { padding: 43px 20px; background: transparent; border: 0; }
+#home[data-variant="4"] .brand { padding: 0 0 36px; font-size: 18px; gap: 8px; }
+#home[data-variant="4"] .brand svg { width: 21px; height: 21px; }
+#home[data-variant="4"] nav { gap: 10px; }
+#home[data-variant="4"] nav button { padding-left: 8px; font-size: 12px; }
+#home[data-variant="4"] nav button[aria-pressed="true"] { background: transparent; font-weight: 600; color: #3c573f; }
+#home[data-variant="4"] .library { max-width: 1180px; padding-top: 45px; }
+#home[data-variant="4"] .library-header { padding-bottom: 29px; margin-bottom: 0; border-bottom: 1px solid var(--line); }
+#home[data-variant="4"] .library-header h1 { font-size: 29px; font-weight: 400; }
+#home[data-variant="4"] .search { background: transparent; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; padding-inline: 3px; }
+#home[data-variant="4"] #new-board { border-radius: 5px; }
+#home[data-variant="4"] .resume { display: grid; grid-template-columns: 1fr auto; padding: 22px 0; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; background: transparent; }
+#home[data-variant="4"] .resume > .cover { display: none; }
+#home[data-variant="4"] .resume > div:not(.cover) { display: flex; gap: 16px; align-items: baseline; }
+#home[data-variant="4"] .resume small { font-size: 12px; }
+#home[data-variant="4"] .resume h2 { font-size: 18px; font-weight: 400; margin: 0; }
+#home[data-variant="4"] .resume p { display: none; }
+#home[data-variant="4"] .resume > button { min-height: 33px; padding: 4px 12px; border-color: transparent; background: transparent; font-size: 12px; }
+#home[data-variant="4"] .library-toolbar { margin: 24px 0 14px; }
+#home[data-variant="4"] #boards { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 30px; counter-reset: files; }
+#home[data-variant="4"] .library-card { counter-increment: files; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; background: transparent; overflow: visible; }
+#home[data-variant="4"] .library-card:hover { background: #f4f6ed; }
+#home[data-variant="4"] .card-open { display: grid; grid-template-columns: 22px 52px minmax(0, 1fr); gap: 12px; padding: 23px 35px 23px 2px; min-height: 126px; }
+#home[data-variant="4"] .card-open::before { content: counter(files, decimal-leading-zero); color: #879080; font-size: 12px; align-self: start; margin-top: 3px; }
+#home[data-variant="4"] .library-card .cover { width: 52px; height: 70px; border-radius: 2px; }
+#home[data-variant="4"] .cover-paper { width: 82%; }
+#home[data-variant="4"] .cover-paper span { display: none; }
+#home[data-variant="4"] .card-info { padding: 0; align-self: center; }
+#home[data-variant="4"] .card-info h3 { font: 500 16px/1.5 "Microsoft YaHei", "PingFang SC", sans-serif; margin-bottom: 8px; }
+#home[data-variant="4"] .card-info p { font-size: 12px; line-height: 1.8; }
+#home[data-variant="4"] .card-more { bottom: 42px; right: 0; }
+#home[data-variant="4"] #boards.list { grid-template-columns: 1fr; }
+#home[data-variant="4"] .list .card-open { grid-template-columns: 28px minmax(0, 1fr); min-height: 88px; padding: 21px 47px 21px 2px; }
+#home[data-variant="4"] .list .cover { display: none; }
+#home[data-variant="4"] .list .card-info { display: flex; align-items: baseline; justify-content: space-between; gap: 18px; }
+#home[data-variant="4"] .list .card-info h3 { margin-bottom: 0; }
+#home[data-variant="4"] .list .card-more { bottom: 24px; }
+
+@media (max-width: 1050px) {
+  #home[data-variant="3"] .library { grid-template-columns: 205px minmax(0, 1fr); gap: 0 22px; }
+  #home[data-variant="3"] .resume { padding: 12px; }
+  #home[data-variant="3"] .resume .cover { height: 146px; }
+  #home[data-variant="3"] #boards { grid-template-columns: 1fr; }
+  #home[data-variant="4"] #boards { grid-template-columns: 1fr; }
+}
+@media (max-width: 760px) {
+  #home[data-variant="1"], #home[data-variant="4"] { grid-template-columns: 1fr; }
+  #home[data-variant="1"] .sidebar, #home[data-variant="4"] .sidebar { padding: 20px 22px 0; border: 0; }
+  #home[data-variant="1"] .brand, #home[data-variant="4"] .brand { padding: 0 0 16px; }
+  #home[data-variant="1"] nav, #home[data-variant="4"] nav { display: flex; gap: 4px; flex-wrap: wrap; }
+  #home[data-variant="1"] .library, #home[data-variant="4"] .library { padding-top: 28px; }
+  #home[data-variant="2"] .library { padding-top: 38px; }
+  #home[data-variant="2"] .board-grid { gap: 20px; }
+  #home[data-variant="3"] .sidebar { padding: 20px 22px; flex-wrap: wrap; gap: 16px; }
+  #home[data-variant="3"] nav { flex-wrap: wrap; }
+  #home[data-variant="3"] .library { padding-top: 27px; grid-template-columns: 1fr; }
+  #home[data-variant="3"] #resume { grid-column: 1; grid-row: auto; }
+  #home[data-variant="3"] .resume { display: grid; grid-template-columns: 86px 1fr auto; gap: 14px; align-items: center; margin-bottom: 24px; }
+  #home[data-variant="3"] .resume .cover { height: 77px; }
+  #home[data-variant="3"] .resume .cover-paper span { font-size: 12px; padding: 5px; }
+  #home[data-variant="3"] .resume p { display: none; }
+  #home[data-variant="3"] .resume h2 { font-size: 19px; }
+  #home[data-variant="3"] .resume > button { width: auto; }
+  #home[data-variant="3"] .library-toolbar, #home[data-variant="3"] #boards { grid-column: 1; }
+  #home[data-variant="3"] #boards:not(.list) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 520px) {
+  #home[data-variant] .library { padding-inline: 20px; }
+  #home[data-variant] .library-header { gap: 18px; }
+  #home[data-variant] .library-header > .library-actions { width: 100%; gap: 8px; }
+  #home[data-variant] .library-header .search { flex: 1; }
+  #home[data-variant] .library-header .search input { width: 100%; }
+  #home[data-variant] #new-board { flex: none; padding-inline: 10px; font-size: 12px; }
+  #home[data-variant] #new-board svg { width: 16px; }
+  #home[data-variant] .library-toolbar { gap: 6px; }
+  #home[data-variant] .library-toolbar .library-actions { gap: 8px; }
+  #home[data-variant] .library-toolbar select { font-size: 12px; padding-inline: 7px; }
+  #home[data-variant="1"] .resume h2 { display: block; margin: 3px 0 0; }
+  #home[data-variant="1"] .library-card .cover { height: 170px; }
+  #home[data-variant="2"] nav { gap: 3px; }
+  #home[data-variant="2"] .library-header h1 { font-size: 35px; }
+  #home[data-variant="2"] .resume { grid-template-columns: 58px 1fr; gap: 12px; }
+  #home[data-variant="2"] .resume p { display: none; }
+  #home[data-variant="2"] .resume > button { grid-column: 2; justify-self: start; min-height: 32px; }
+  #home[data-variant="2"] .library-card .cover { height: 186px; }
+  #home[data-variant="3"] .library-header { margin-bottom: 27px; }
+  #home[data-variant="3"] .resume { grid-template-columns: 65px 1fr; }
+  #home[data-variant="3"] .resume > button { grid-column: 2; justify-self: start; min-height: 32px; }
+  #home[data-variant="3"] #boards:not(.list) { grid-template-columns: 1fr; }
+  #home[data-variant="3"] .library-card .cover { height: 148px; }
+  #home[data-variant="3"] .list .cover { width: 82px; height: 84px; }
+  #home[data-variant="4"] .resume > div:not(.cover) { display: block; }
+  #home[data-variant="4"] .resume h2 { margin-top: 4px; }
+  #home[data-variant="4"] .list .card-info { display: block; }
+  #home[data-variant="4"] .list .card-info h3 { margin-bottom: 4px; }
+  .home-variants { bottom: 12px; gap: 2px; padding: 4px; border-radius: 10px; }
+  .home-variants-label { display: none; }
+  .home-variants button { padding-inline: 11px; font-size: 12px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  #home[data-variant] .library-card { transition: none; }
+}
+
+#home[data-variant] nav button,
+#home[data-variant] #new-board,
+#home[data-variant] .resume > button,
+#home[data-variant] .library-toolbar select,
+.home-variants button { font-size: 14px; }
+.home-variants-label { font-size: 13px; }

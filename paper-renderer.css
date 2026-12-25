@@ -1,0 +1,7 @@
+.procedural-paper { background-image: none !important; background-color: var(--paper-color, #f6efe3); }
+.viewport-paper-canvas { position: absolute; inset: 0; z-index: 0; pointer-events: none; }
+.canvas-viewport > .canvas-plane { z-index: 1; }
+.note-paper-canvas { position: absolute; z-index: -1; pointer-events: none !important; }
+.procedural-note::before { content: none !important; }
+.cover.procedural-paper > .viewport-paper-canvas { z-index: -2; }
+.cover-paper.procedural-note { position: relative; isolation: isolate; }

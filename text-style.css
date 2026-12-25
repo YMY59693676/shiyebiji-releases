@@ -1,0 +1,32 @@
+.text-style-controls{display:flex;align-items:center;justify-content:center;gap:3px;padding:6px 0 0;border:0;border-top:1px solid #e6eade;border-radius:0;background:transparent;margin-top:5px}
+.text-style-controls select{width:84px;min-height:36px;border:0;background:transparent;font-size:14px;padding:4px 6px}
+.text-style-controls input{width:48px;min-height:36px;border:0;background:transparent;text-align:center;font-size:14px;padding:3px;-moz-appearance:textfield}
+.text-style-controls input::-webkit-inner-spin-button,.text-style-controls input::-webkit-outer-spin-button{-webkit-appearance:none;margin:0}
+.text-style-controls button{width:32px;min-height:36px;border:0;background:transparent;padding:7px}
+.paper-note:focus{outline:none}
+.paper-context-menu{width:252px;max-width:calc(100vw - 16px)}
+.paper-context-menu .text-style-controls button{width:32px;min-height:36px;justify-content:center;padding:7px}
+.paper-context-menu.format-only{width:244px}
+.paper-context-menu.format-only .text-style-controls{margin:0;padding:0;border:0}
+.paper-title,.inline-title{text-align:center}
+.paper-note.paper-selected{z-index:2}
+.paper-note.editing-paper{z-index:3}
+.inline-edit-hint,#tool-hint{display:none!important}
+.raw-text.editing::after{content:none}
+.editor-header .board-name-wrap{pointer-events:auto;cursor:default}
+.editor-header #board-title{height:44px;line-height:44px;cursor:text;pointer-events:auto}
+#home[data-variant="2"] .sidebar .brand{border-radius:12px}
+#home[data-variant="2"] .sidebar .brand:hover{background:var(--tint)}
+@media(max-width:1280px){.workspace.manuscript-open .canvas-tools{top:78px}}
+@media(max-width:1000px){.workspace.manuscript-open .canvas-tools{visibility:hidden}}
+.raw-text-format-btn{position:absolute;z-index:11;display:none;place-items:center;width:44px;height:44px;min-height:44px;padding:0;border:1px solid #dfe2da;border-radius:50%;background:#fffffaf5;color:#415238;font:600 15px/1 var(--serif);box-shadow:0 3px 12px #34472b18}
+.raw-text-format-btn[hidden]{display:none!important}
+@media (pointer: coarse), (hover: none) {
+  .raw-text-format-btn { display: grid; }
+}
+@media (pointer: coarse) {
+  .text-style-controls select, .text-style-controls input { min-height: 44px; font-size: 16px; }
+  .text-style-controls button, .paper-context-menu .text-style-controls button { width: 44px; min-height: 44px; height: 44px; padding: 10px; }
+  .paper-context-menu.format-only { width: 276px; }
+  .paper-context-menu button { min-height: 44px; font-size: 15px; }
+}
