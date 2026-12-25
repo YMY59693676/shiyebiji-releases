@@ -174,11 +174,16 @@ window.MediaStore = (() => {
   function collectMediaHolders(rootState) {
     const holders = [];
     if (!rootState || typeof rootState !== "object") return holders;
-    for (const board of rootState.boards || []) {
-      for (const note of board?.notes || []) {
+    const scanBoard = b => {
+      for (const note of b?.notes || []) {
         if (note && typeof note.image === "string" && note.image) holders.push(note);
       }
+    };
+    if (Array.isArray(rootState.notes) && !Array.isArray(rootState.boards)) {
+      scanBoard(rootState);
     }
+    for (const board of rootState.boards || []) scanBoard(board);
+    for (const trashed of rootState.trash || []) scanBoard(trashed);
     for (const asset of rootState.assets || []) {
       if (asset && typeof asset.image === "string" && asset.image) holders.push(asset);
     }

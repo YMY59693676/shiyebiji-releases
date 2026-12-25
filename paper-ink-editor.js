@@ -50,7 +50,7 @@
     const frame = geometry(note,source), bodyOffset = offset(source.querySelector(".paper-contents"),source);
     if (typeof coalescePureTextContents === "function") coalescePureTextContents(note);
     const temporaryIds = new Set();
-    let parts = note.contents.map(item=>{const id=item.id || createId();if(!item.id)temporaryIds.add(id);return {...structuredClone(item),id,x:item.x+bodyOffset.x,y:item.y+bodyOffset.y};});
+    let parts = note.contents.map(item=>{const id=item.id || createId();if(!item.id)temporaryIds.add(id);return {...structuredClone(item),id,x:(Number.isFinite(item.x)?item.x:0)+bodyOffset.x,y:(Number.isFinite(item.y)?item.y:0)+bodyOffset.y};});
     const autoBlankBody = !parts.length && ((typeof normalizeEntityKind === "function" && !!normalizeEntityKind(note.entityKind)) || !!note.image);
     if (autoBlankBody) {
       const id = createId();
@@ -74,6 +74,8 @@
     const badgeNode = source.querySelector(".paper-entity-badge");
     const baseBodyTop = badgeNode ? offset(badgeNode, source).y + badgeNode.offsetHeight + 4 : 18;
     let currentShift = 0;
+    let lastRenderedShellW = source.querySelector(":scope > canvas.note-paper-canvas") ? source.offsetWidth : 0;
+    let lastRenderedShellH = source.querySelector(":scope > canvas.note-paper-canvas") ? source.offsetHeight : 0;
     function restoreShellSize() {
       if (originalContentsNode) originalContentsNode.style.height = originalContentsHeight;
       source.style.minHeight = originalMinHeight;
@@ -85,18 +87,29 @@
       source.classList.toggle("editing-paper", keepShell);
       queuePaperPaint();
     }
-    function syncKeepShellHeight(extraShift = currentShift) {
+    function syncKeepShellHeight(extraShift = currentShift, forcePaint = false) {
       if (!keepShell || !source.isConnected) return;
       const hasParts = parts.length > 0;
       const bodyHeight = hasParts ? Math.max(34.2, ...parts.map(item => (item.y - bodyOffset.y) + item.h)) + extraShift : 0;
-      if (originalContentsNode) originalContentsNode.style.height = hasParts ? `${bodyHeight}px` : "0px";
+      const nextContentsH = hasParts ? `${bodyHeight}px` : "0px";
+      if (originalContentsNode && originalContentsNode.style.height !== nextContentsH) {
+        originalContentsNode.style.height = nextContentsH;
+      }
       const titleNode = stage.querySelector(".inline-title");
       const titleBottom = titleNode ? (parseFloat(titleNode.style.top) || 0) + (parseFloat(titleNode.style.height) || 34) : 0;
       const minHeight = hasParts
         ? Math.max(frame.height, (originalContentsNode ? offset(originalContentsNode, source).y : bodyOffset.y) + bodyHeight + 18)
         : Math.max(frame.height, titleBottom + 20);
-      source.style.minHeight = `${minHeight}px`;
-      PaperSurface.renderNote(source, { paper: active.paper, id: note.id, x: note.x, y: note.y, width: source.offsetWidth, height: source.offsetHeight, scale: active.camera.scale, tilt: note.tilt || 0, appearance: active.appearance });
+      const nextMinH = `${minHeight}px`;
+      if (source.style.minHeight !== nextMinH) {
+        source.style.minHeight = nextMinH;
+      }
+      const curW = source.offsetWidth;
+      const curH = source.offsetHeight;
+      if (!forcePaint && curW === lastRenderedShellW && curH === lastRenderedShellH) return;
+      lastRenderedShellW = curW;
+      lastRenderedShellH = curH;
+      PaperSurface.renderNote(source, { paper: active.paper, id: note.id, x: note.x, y: note.y, width: curW, height: curH, scale: active.camera.scale, tilt: note.tilt || 0, appearance: active.appearance, noteColor: note.paperColor || "" });
     }
     applyShellVisibility();
     const tools = make("div","canvas-paper-confirm"); tools.setAttribute("role","toolbar"); tools.setAttribute("aria-label","确认纸片编辑");
@@ -114,8 +127,51 @@
     format.dataset.paperFormat="";format.title="字体与字号";format.setAttribute("aria-label",format.title);format.hidden=true;
     tools.append(format,done,cancel); $("workspace").append(tools);
     stage.addEventListener("focusin",event=>{if(event.target.matches("textarea"))lastField=event.target;});
-    const session = {id:note.id,kind:"canvas",article:stage,original:structuredClone(note),undo:undoStack.slice(),redo:redoStack.slice(),dirty:false,tool:canvasTool,previousTool:previousCanvasTool};
+    const session = {id:note.id,kind:"canvas",article:stage,original:structuredClone(note),undo:undoStack.slice(),redo:redoStack.slice(),dirty:false,flushed:false,tool:canvasTool,previousTool:previousCanvasTool};
     inlineEdit = session;
+    session.flush = () => {
+      if (inlineEdit !== session || !active) return note;
+      const titleField = stage.querySelector(".inline-title");
+      if (titleField) {
+        if (titleField.value !== titleValue) session.dirty = true;
+        titleValue = titleField.value;
+      }
+      for (const item of parts) {
+        if (item.kind !== "text") continue;
+        const field = stage.querySelector(`[data-edit-item="${item.id}"]`);
+        if (field) {
+          if (field.value !== item.text) session.dirty = true;
+          item.text = field.value;
+        }
+      }
+      const activeParts = parts.filter(item => item.kind === "ink" || String(item.text || "").trim());
+      const left = activeParts.length ? Math.min(...activeParts.map(item => item.x)) : bodyOffset.x;
+      const top = activeParts.length ? Math.min(...activeParts.map(item => item.y)) : bodyOffset.y;
+      note.contents = activeParts.map(item => {
+        const part = structuredClone(item);
+        part.x = item.x - left;
+        part.y = item.y - top;
+        if (temporaryIds.has(part.id)) delete part.id;
+        if (part.kind === "text") part.h = textHeight(part.text, part.w, part, true);
+        return part;
+      });
+      note.paperTitle = String(titleValue || "").trim();
+      note.textStyle = structuredClone(sharedStyle);
+      const mergedText = note.contents
+        .filter(item => item.kind === "text")
+        .slice()
+        .sort((a, b) => a.y - b.y || a.x - b.x)
+        .map(item => item.text)
+        .join("\n");
+      note.text = mergedText;
+      note.body = mergedText;
+      normalizePaperNote(note);
+      if (note.paperTitle !== String(session.original.paperTitle || "").trim() || note.body !== String(session.original.body || "")) {
+        session.dirty = true;
+      }
+      session.flushed = true;
+      return note;
+    };
     function positionConfirm() {
       if(inlineEdit!==session || !tools.isConnected)return;
       const viewport=$("viewport").getBoundingClientRect(),workspace=$("workspace").getBoundingClientRect(),anchor=source.getBoundingClientRect(),insets=canvasInsets(),w=tools.offsetWidth,h=tools.offsetHeight;
@@ -405,6 +461,10 @@
       stage.remove();tools.remove();source.classList.remove("paper-edit-source","paper-edit-keep-shell","editing-paper");restoreShellSize();queuePaperPaint();$("selection-box").hidden=true;
       canvasTool=session.tool;previousCanvasTool=session.previousTool;closePaperMenu(false);
       if(!commit||!session.dirty)return;
+      if (session.flushed) {
+        for (const k of Object.keys(note)) delete note[k];
+        Object.assign(note, structuredClone(session.original));
+      }
       checkpoint();
       const prevTitle = String(session.original.paperTitle || "").trim();
       parts=parts.filter(item=>item.kind==="ink"||item.text.trim());

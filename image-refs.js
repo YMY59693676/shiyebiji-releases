@@ -99,7 +99,8 @@ window.ImageRefs = (() => {
       preview.replaceChildren();
       if (currentSrc) {
         const im = make("img");
-        im.src = currentSrc;
+        if (window.MediaStore?.isRef?.(currentSrc)) im.dataset.mediaRef = currentSrc;
+        im.src = window.MediaStore ? window.MediaStore.renderableSrc(currentSrc) : currentSrc;
         im.alt = "已选配图预览";
         preview.append(im);
         pickBtn.textContent = "更换图片";
@@ -362,6 +363,8 @@ window.ImageRefs = (() => {
 
     const img = pop.querySelector(".img-ref-stage img");
     img.onload = () => positionPopover(anchorEl);
+    if (window.MediaStore?.isRef?.(ref.src)) img.dataset.mediaRef = ref.src;
+    else delete img.dataset.mediaRef;
     img.src = window.MediaStore ? window.MediaStore.renderableSrc(ref.src) : ref.src;
     img.alt = ref.title;
 

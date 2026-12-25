@@ -815,6 +815,7 @@ function renderSelectStyleBar() {
   }
   selectStyleBar.querySelectorAll("[data-select-mode]").forEach(node => node.setAttribute("aria-pressed", String(node.dataset.selectMode === current)));
 }
+const uncommittedTextItems = new WeakSet();
 const assetDockZone = make("div", "asset-dock-zone");
 assetDockZone.id = "asset-dock-zone";
 const assetDockTooltip = make("div", "asset-dock-tooltip");
@@ -827,9 +828,20 @@ assetDock.setAttribute("role", "toolbar");
 assetDock.setAttribute("aria-label", "画布底部资产栏");
 const assetDockHotspot = make("div", "asset-dock-hotspot");
 assetDockHotspot.id = "asset-dock-hotspot";
+assetDockHotspot.setAttribute("role", "button");
+assetDockHotspot.tabIndex = 0;
 assetDockHotspot.title = "展开资产栏（调用预设角色、场景与道具）";
 assetDockHotspot.setAttribute("aria-label", "展开底部资产栏");
+assetDockHotspot.setAttribute("aria-expanded", "false");
+assetDockHotspot.setAttribute("aria-controls", "asset-dock");
 assetDockHotspot.append(make("span", "asset-dock-pill"));
+assetDockHotspot.addEventListener("keydown", event => {
+  if (event.key === "Enter" || event.key === " ") {
+    event.preventDefault();
+    event.stopPropagation();
+    setAssetDockOpen(!assetDockOpen);
+  }
+});
 assetDockZone.append(assetDockTooltip, assetDock, assetDockHotspot);
 assetDockZone.addEventListener("pointerdown", event => event.stopPropagation());
 assetDockZone.addEventListener("click", event => event.stopPropagation());
@@ -874,6 +886,7 @@ function setAssetDockOpen(open) {
   const next = !!open && !!active && !$("editor").hidden;
   assetDockOpen = next;
   assetDockZone.classList.toggle("open", next);
+  assetDockHotspot.setAttribute("aria-expanded", String(next));
   if (next) renderAssetDock();
   else hideAssetDockTooltip();
 }
@@ -1419,8 +1432,22 @@ function rawNode(item, inPaper = false, noteId = null) {
     textarea.tabIndex = inPaper ? -1 : 0;
     if (!inPaper) {
       let captured = false;
+      const ensureCheckpoint = () => {
+        if (captured) return;
+        captured = true;
+        if (uncommittedTextItems.has(item)) {
+          uncommittedTextItems.delete(item);
+          const idx = active.items.indexOf(item);
+          if (idx >= 0) active.items.splice(idx, 1);
+          checkpoint();
+          if (idx >= 0) active.items.splice(idx, 0, item);
+          else active.items.push(item);
+        } else {
+          checkpoint();
+        }
+      };
       window.TextStyle.bind(textarea, () => item, value => {
-        if (!captured) { checkpoint(); captured = true; }
+        ensureCheckpoint();
         Object.assign(item, value); applyTextStyle(textarea, item);
         if (item._autoWidth) {
           item.w = computeCanvasTextWidth(item.text, item);
@@ -1430,14 +1457,13 @@ function rawNode(item, inPaper = false, noteId = null) {
         active.updated = Date.now(); save(); window.CanvasMap?.render();
       });
       textarea.addEventListener("focus", () => {
-        captured = textarea.dataset.fresh === "true";
-        delete textarea.dataset.fresh;
+        captured = false;
         editingItem = item.id;
         node.classList.add("editing");
       });
       attachSmartIndent(textarea);
       textarea.addEventListener("input", () => {
-        if (!captured) { checkpoint(); captured = true; }
+        ensureCheckpoint();
         item.text = textarea.value;
         if (item._autoWidth) {
           const nextW = computeCanvasTextWidth(item.text, item);
@@ -1452,7 +1478,7 @@ function rawNode(item, inPaper = false, noteId = null) {
         textarea.style.height = "100%";
         active.updated = Date.now();
         $("canvas-empty").hidden = true;
-        save();
+        save({ deferred: true });
         window.CanvasMap?.render();
         updateSelectionActions();
       });
@@ -1473,9 +1499,11 @@ function rawNode(item, inPaper = false, noteId = null) {
         if (window.TextStyle.contains(document.activeElement) || window.TextStyle.isInteracting()) return;
         node.classList.remove("editing");
         editingItem = null;
-        if (!item.text.trim()) { active.items = active.items.filter(value => value.id !== item.id); node.remove(); }
+        const wasUncommitted = uncommittedTextItems.delete(item);
+        const hasText = Boolean(item.text.trim());
+        if (!hasText) { active.items = active.items.filter(value => value.id !== item.id); node.remove(); }
         $("canvas-empty").hidden = active.notes.length + active.items.length > 0;
-        save();
+        if (!wasUncommitted || hasText) save();
         window.CanvasMap?.render();
       });
     }
@@ -1498,7 +1526,11 @@ function finishTextEditing() {
   if (textarea) {
     textarea.parentElement.classList.remove("editing");
     const item = active?.items.find(value => value.id === textarea.parentElement.dataset.item);
-    if (item && !item.text.trim()) { active.items = active.items.filter(value => value !== item); textarea.parentElement.remove(); }
+    if (item && !item.text.trim()) {
+      uncommittedTextItems.delete(item);
+      active.items = active.items.filter(value => value !== item);
+      textarea.parentElement.remove();
+    }
   }
   editingItem = null;
 }
@@ -1803,27 +1835,39 @@ function isNarrowTextWidth(width, value) {
   const fs = baseFs * (value?.fontScale || 1);
   return Number.isFinite(Number(width)) && Number(width) > 0 && Number(width) < fs * 6.5;
 }
+let paperTextMeasureEl = null;
+let rawTextMeasureEl = null;
 function textHeight(text, width, value, indent = false) {
   const narrow = isNarrowTextWidth(width, value);
   if (indent) {
-    const measure = make("div", "paper-text text-measure-paper");
-    applyTextStyle(measure, value);
-    measure.classList.toggle("narrow-align-left", narrow);
-    measure.style.width = `${width}px`;
-    renderPaperTextContent(measure, text);
-    document.body.append(measure);
-    const height = Math.max(40, Math.ceil(measure.getBoundingClientRect().height));
-    measure.remove();
+    if (!paperTextMeasureEl || !paperTextMeasureEl.isConnected) {
+      paperTextMeasureEl = make("div", "paper-text text-measure-paper");
+      paperTextMeasureEl.setAttribute("aria-hidden", "true");
+      document.body.append(paperTextMeasureEl);
+    }
+    paperTextMeasureEl.style.fontWeight = "";
+    applyTextStyle(paperTextMeasureEl, value);
+    paperTextMeasureEl.classList.toggle("narrow-align-left", narrow);
+    paperTextMeasureEl.style.width = `${width}px`;
+    renderPaperTextContent(paperTextMeasureEl, text);
+    const height = Math.max(40, Math.ceil(paperTextMeasureEl.getBoundingClientRect().height));
+    paperTextMeasureEl.replaceChildren();
     return height;
   }
-  const measure = make("textarea", "text-measure");
-  applyTextStyle(measure, value);
-  measure.classList.toggle("narrow-align-left", narrow);
-  measure.style.width = `${width}px`;
-  measure.value = text;
-  document.body.append(measure);
-  const height = Math.max(40, measure.scrollHeight);
-  measure.remove();
+  if (!rawTextMeasureEl || !rawTextMeasureEl.isConnected) {
+    rawTextMeasureEl = make("textarea", "text-measure");
+    rawTextMeasureEl.tabIndex = -1;
+    rawTextMeasureEl.readOnly = true;
+    rawTextMeasureEl.setAttribute("aria-hidden", "true");
+    document.body.append(rawTextMeasureEl);
+  }
+  rawTextMeasureEl.style.fontWeight = "";
+  applyTextStyle(rawTextMeasureEl, value);
+  rawTextMeasureEl.classList.toggle("narrow-align-left", narrow);
+  rawTextMeasureEl.style.width = `${width}px`;
+  rawTextMeasureEl.value = text;
+  const height = Math.max(40, rawTextMeasureEl.scrollHeight);
+  rawTextMeasureEl.value = "";
   return height;
 }
 async function editPaperContents(note, focusTitle = false) {
@@ -2070,14 +2114,13 @@ function computeCanvasTextWidth(text, style, minW = 0) {
 }
 function createText(point) {
   finishTextEditing();
-  checkpoint();
   const style = window.TextStyle.defaults();
   const w = computeCanvasTextWidth("", style);
   const item = { id: createId(), kind: "text", ...style, x: point.x, y: point.y, w, h: 40, text: "", _autoWidth: true };
+  uncommittedTextItems.add(item);
   active.items.push(item);
   renderCanvas();
   const textarea = $("raw-content").lastElementChild.querySelector("textarea");
-  textarea.dataset.fresh = "true";
   editingItem = item.id;
   textarea.focus({ preventScroll: true });
   textarea.parentElement.classList.add("editing");
@@ -2798,9 +2841,52 @@ document.addEventListener("paste", event => {
   }
   const items = [...(event.clipboardData?.items || [])];
   if (items.some(i => i.kind === "file" && (i.type || "").startsWith("image/"))) return;
-  if (typeof pasteCopiedPapers === "function" && pasteCopiedPapers()) {
-    event.preventDefault();
+  const rawClipText = event.clipboardData?.getData?.("text/plain") || "";
+  const clipText = rawClipText.replace(/\r\n?/g, "\n");
+  const sysText = (noteClipboard?.systemText || "").replace(/\r\n?/g, "\n");
+  if (!clipText || clipText === sysText) {
+    if (typeof pasteCopiedPapers === "function" && pasteCopiedPapers()) {
+      event.preventDefault();
+    }
+    return;
   }
+  const cleanText = clipText.replace(/^\n+|\n+$/g, "");
+  if (!cleanText.trim()) return;
+  finishInlinePaper();
+  finishTextEditing();
+  checkpoint();
+  const style = window.TextStyle?.defaults?.() || { fontSize: 19, fontFamily: "serif" };
+  const longestLine = Math.max(0, ...cleanText.split("\n").map(line => textWidth(line, style) + 12));
+  const innerW = clamp(Math.ceil(longestLine), 200, 440);
+  const noteW = innerW + 40;
+  const textH = textHeight(cleanText, innerW, style, true);
+  let targetPt;
+  if (typeof isLastPointerInViewport === "function" && isLastPointerInViewport() && typeof lastCanvasPointer === "object" && lastCanvasPointer) {
+    targetPt = worldPoint(lastCanvasPointer.clientX, lastCanvasPointer.clientY);
+  } else {
+    const bounds = $("viewport").getBoundingClientRect();
+    const { left, right } = typeof canvasInsets === "function" ? canvasInsets() : { left: 0, right: 0 };
+    targetPt = worldPoint(bounds.left + left + (bounds.width - left - right) / 2, bounds.top + bounds.height / 2);
+  }
+  const note = {
+    id: createId(),
+    title: "",
+    paperTitle: "",
+    body: cleanText,
+    textStyle: typeof textStyle === "function" ? textStyle(style) : style,
+    x: Math.round(targetPt.x - noteW / 2),
+    y: Math.round(targetPt.y - (textH + 36) / 2),
+    width: noteW,
+    tilt: 0,
+    contents: [{ id: createId(), kind: "text", ...style, x: 0, y: 0, w: innerW, h: textH, text: cleanText }],
+  };
+  normalizePaperNote(note);
+  active.notes.push(note);
+  active.updated = Date.now();
+  $("canvas-empty").hidden = true;
+  updateEditor();
+  window.PaperControls?.select(note.id);
+  event.preventDefault();
 });
 document.addEventListener("keyup", event => { if (event.code === "Space") { spaceHeld = false; $("viewport").classList.remove("panning"); } });
 window.addEventListener("blur", () => { spaceHeld = false; $("viewport").classList.remove("panning"); });

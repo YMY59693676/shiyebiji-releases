@@ -1,4 +1,4 @@
-const CACHE_NAME = "shiyebiji-pwa-v1.13.0";
+const CACHE_NAME = "shiyebiji-pwa-v1.13.1";
 const CORE_ASSETS = [
   "./",
   "./index.html",
@@ -60,16 +60,28 @@ self.addEventListener("fetch", event => {
   if (req.method !== "GET") return;
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
-  // Network-first so GitHub Pages updates apply immediately when online; fallback to cache offline.
-  event.respondWith(
-    fetch(req, { cache: "no-cache" })
-      .then(resp => {
-        if (resp && resp.ok && resp.type === "basic") {
-          const copy = resp.clone();
-          caches.open(CACHE_NAME).then(cache => cache.put(req, copy)).catch(() => {});
-        }
-        return resp;
-      })
-      .catch(() => caches.match(req).then(hit => hit || caches.match("./index.html")))
-  );
+  // Network-first with 3.5s weak-network timeout so mobile offline/stalled connections fall back to cache promptly;
+  // only navigate requests fall back to index.html so missing subresources never return HTML.
+  event.respondWith((async () => {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 3500);
+    try {
+      const resp = await fetch(req, { cache: "no-cache", signal: ctrl.signal });
+      clearTimeout(timer);
+      if (resp && resp.ok && resp.type === "basic") {
+        const copy = resp.clone();
+        caches.open(CACHE_NAME).then(cache => cache.put(req, copy)).catch(() => {});
+      }
+      return resp;
+    } catch {
+      clearTimeout(timer);
+      const hit = await caches.match(req);
+      if (hit) return hit;
+      if (req.mode === "navigate") {
+        const fallbackDoc = await caches.match("./index.html");
+        if (fallbackDoc) return fallbackDoc;
+      }
+      return Response.error();
+    }
+  })());
 });

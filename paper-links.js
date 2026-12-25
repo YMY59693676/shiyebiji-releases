@@ -75,8 +75,9 @@
     const position = Array.isArray(moving) ? moving.find(item => item.id === id) : moving?.id === id ? moving : null;
     const x = position ? position.x : note.x;
     const y = position ? position.y : note.y;
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
     const w = note._renderedWidth || article?.offsetWidth || note.width || 260;
-    const h = note._renderedHeight || article?.offsetHeight || note.contentHeight + 36 || 150;
+    const h = note._renderedHeight || article?.offsetHeight || ((Number(note.contentHeight) || 114) + 36);
     if (!note._renderedWidth && article?.offsetWidth) note._renderedWidth = article.offsetWidth;
     if (!note._renderedHeight && article?.offsetHeight) note._renderedHeight = article.offsetHeight;
     const rect = { x, y, w, h, tilt: (note.tilt || 0) * Math.PI / 180, outline: article && (article._paperOutline || (note.contents?.some(item => item.kind === "ink") ? PaperSurface.outlineFor(article) : null)) };
@@ -302,7 +303,7 @@
     }
     active.updated = Date.now();
   }
-  function flush() { save(); updateUndoButtons(); }
+  function flush(deferred = false) { save(deferred ? { deferred: true } : undefined); updateUndoButtons(); }
   function positionEditor() {
     if (!edit) return;
     const position = geometry(edit.connection.from, edit.connection.to);
@@ -352,7 +353,9 @@
     keepOne.dataset.syncRelationChoice = "one";
     const applyAllBtn = button(`全部修改（共 ${peers.length + 1} 条）`, () => {
       if (active === board) {
+        checkpoint();
         for (const c of peers) c.text = newRaw;
+        active.updated = Date.now();
         flush();
         render();
         if (typeof showToast === "function") {
@@ -393,11 +396,14 @@
       active.linkStyle = structuredClone(state.originalSharedStyle);
       if (state.changed) { undoStack = state.undo; redoStack = state.redo; }
       flush();
-    } else if (commit && redraw && state.board === active && !state.batch && state.connection && connectionFor(state.connection.id) === state.connection) {
-      const oldTrimmed = String(state.original?.text || "").trim();
-      const newRaw = String(state.connection.text || "");
-      if (oldTrimmed && newRaw.trim() !== oldTrimmed) {
-        shouldPromptSync = { board: state.board, conn: state.connection, oldTrimmed, newRaw };
+    } else if (commit && state.board === active) {
+      if (state.changed) flush(false);
+      if (redraw && !state.batch && state.connection && connectionFor(state.connection.id) === state.connection) {
+        const oldTrimmed = String(state.original?.text || "").trim();
+        const newRaw = String(state.connection.text || "");
+        if (oldTrimmed && newRaw.trim() !== oldTrimmed) {
+          shouldPromptSync = { board: state.board, conn: state.connection, oldTrimmed, newRaw };
+        }
       }
     }
     if (redraw) render();
@@ -469,7 +475,7 @@
     const textarea = make("textarea", "relationship-text-input"); textarea.name = "relationship"; textarea.value = connection.text;
     textarea.placeholder = isBatch ? `写下关系，同时应用到这 ${batch.length} 条连线` : "写下两个纸片的关系";
     textarea.setAttribute("aria-label", isBatch ? "批量关系文字" : "关系文字"); textarea.rows = 2;
-    textarea.addEventListener("input", () => { if (!edit) return; saveChanged(); applyAll(c => { c.text = textarea.value; }); flush(); render(); });
+    textarea.addEventListener("input", () => { if (!edit) return; saveChanged(); applyAll(c => { c.text = textarea.value; }); flush(true); render(); });
     window.TextStyle.bind(textarea, () => connection.textStyle || { fontSize: 15 }, value => { if (!edit) return; saveChanged(); applyAll(c => { c.textStyle = structuredClone(value); }); applyTextStyle(textarea, value); flush(); render(); }, 1, "link");
     textarea.addEventListener("keydown", event => {
       if (!event.isComposing && event.keyCode !== 229 && event.key === "Enter" && !event.shiftKey) { event.preventDefault(); event.stopPropagation(); closeEditor(true); }
@@ -754,7 +760,7 @@
     lastCullBoard = active;
     culledAnyLinks = false;
     const totalConnections = (active.connections || []).length;
-    const enableCull = totalConnections > 16;
+    const enableCull = !options?.disableCull && totalConnections > 16;
     const svgFrag = document.createDocumentFragment();
     const labelsFrag = document.createDocumentFragment();
     const definitions = svgNode("defs"); svgFrag.append(definitions);
@@ -1004,6 +1010,7 @@
   let movingNotes = null;
 
   const SUMMARY_GAP = 20;
+  const braceSyncMemo = new WeakMap();
 
   function primarySelectedId() {
     if (selectedBoard !== active || selectedIds.size !== 1) return null;
@@ -1098,21 +1105,49 @@
     if (b.side === "bottom") return { x: Math.round(g.apexPt.x - noteW / 2), y: Math.round(g.apexPt.y + SUMMARY_GAP) };
     return { x: Math.round(g.apexPt.x - noteW / 2), y: Math.round(g.apexPt.y - SUMMARY_GAP - noteH) };
   }
-  function syncSummaryNote(b, notifyLinks = false) {
+  function syncSummaryNote(b, notifyLinks = false, fromBraceUpdate = false) {
     if (!active || !b?.targetNoteId) return;
     const note = active.notes.find(n => n.id === b.targetNoteId);
-    if (!note) { b.targetNoteId = null; return; }
+    if (!note) { b.targetNoteId = null; braceSyncMemo.delete(b); return; }
     const article = document.querySelector(`#notes [data-note="${note.id}"]`);
     const noteW = article?.offsetWidth || note._renderedWidth || note.width || 168;
     const noteH = article?.offsetHeight || note._renderedHeight || (note.contentHeight || 40) + 36;
     const pos = computeSummaryPos(b, noteW, noteH);
+    const memo = braceSyncMemo.get(b);
+    const braceChanged = !memo || memo.bx !== b.x || memo.by !== b.y || memo.side !== b.side || memo.span !== b.span || memo.depth !== b.depth || memo.noteId !== note.id;
+    const sizeChanged = !memo || memo.noteW !== noteW || memo.noteH !== noteH;
+    if (!fromBraceUpdate && !braceChanged && !sizeChanged && (note.x !== pos.x || note.y !== pos.y)) {
+      if (Math.hypot((note.x || 0) - pos.x, (note.y || 0) - pos.y) > 16) {
+        b.targetNoteId = null;
+        delete note.braceId;
+        if (article) delete article.dataset.braceSummary;
+        braceSyncMemo.delete(b);
+        save({ deferred: true });
+        return;
+      }
+    }
     const changed = note.x !== pos.x || note.y !== pos.y;
     note.x = pos.x;
     note.y = pos.y;
+    braceSyncMemo.set(b, {
+      bx: b.x,
+      by: b.y,
+      side: b.side,
+      span: b.span,
+      depth: b.depth,
+      noteId: note.id,
+      noteW,
+      noteH,
+      posX: pos.x,
+      posY: pos.y,
+    });
     if (article) {
       article.dataset.braceSummary = "true";
       article.style.left = `${pos.x}px`;
       article.style.top = `${pos.y}px`;
+    }
+    if (changed && !fromBraceUpdate) {
+      save({ deferred: true });
     }
     if (changed && notifyLinks && (active.connections || []).some(c => c.from === note.id || c.to === note.id)) {
       window.PaperLinks?.render({ moving: { id: note.id, x: pos.x, y: pos.y }, skipBraces: true });
@@ -1150,7 +1185,7 @@
     const article = makePaperArticle(note);
     article.dataset.braceSummary = "true";
     $("notes").append(article);
-    syncSummaryNote(b, false);
+    syncSummaryNote(b, false, true);
     queuePaperPaint();
     active.updated = Date.now();
     save();
@@ -1173,6 +1208,8 @@
           const isEmpty = !paperText(note).trim() && !String(note.paperTitle || "").trim() && !note.image && !(note.contents || []).some(c => c.kind === "ink");
           if (isEmpty) {
             active.notes = active.notes.filter(n => n.id !== note.id);
+            if (typeof removeNoteFromAllDrafts === "function") removeNoteFromAllDrafts(active, [note.id]);
+            else if (Array.isArray(active.order)) active.order = active.order.filter(id => id !== note.id);
             active.connections = (active.connections || []).filter(c => c.from !== note.id && c.to !== note.id);
             document.querySelector(`#notes [data-note="${note.id}"]`)?.remove();
           } else {
@@ -1323,7 +1360,7 @@
         if (b.side === side) return;
         checkpoint();
         b.side = side;
-        syncSummaryNote(b, true);
+        syncSummaryNote(b, true, true);
         persistBraces();
         render();
       }, "brace-chip");
@@ -1740,7 +1777,7 @@
     for (const b of selList) {
       b.x = Math.round(b.x + dx);
       b.y = Math.round(b.y + dy);
-      syncSummaryNote(b, true);
+      syncSummaryNote(b, true, true);
     }
     render();
     return true;
@@ -1832,7 +1869,7 @@
         for (const item of origBraces) {
           item.brace.x = item.origX + dx;
           item.brace.y = item.origY + dy;
-          syncSummaryNote(item.brace, false);
+          syncSummaryNote(item.brace, false, true);
           if (item.brace.targetNoteId) {
             const sn = active.notes.find(n => n.id === item.brace.targetNoteId);
             if (sn) movingList.push({ id: sn.id, x: sn.x, y: sn.y });
@@ -1860,7 +1897,7 @@
           b.guideStart = o.guideStart + deltaN;
           b.guideEnd = o.guideEnd + deltaN;
         }
-        syncSummaryNote(b, true);
+        syncSummaryNote(b, true, true);
       } else if (handleDrag.kind === "start" || handleDrag.kind === "end") {
         const fixedSign = handleDrag.kind === "start" ? 1 : -1;
         const fixedS = (o.span / 2) * fixedSign;
@@ -1872,7 +1909,7 @@
         b.span = nextSpan;
         b.x = Math.round(fixedWorld.x + a.ux * midS);
         b.y = Math.round(fixedWorld.y + a.uy * midS);
-        syncSummaryNote(b, true);
+        syncSummaryNote(b, true, true);
       } else if (handleDrag.kind === "guideStart" || handleDrag.kind === "guideEnd") {
         const tipS = handleDrag.kind === "guideStart" ? -o.span / 2 : o.span / 2;
         const tipWorld = localToWorld(o, tipS, 0);
@@ -1926,7 +1963,7 @@
             for (const item of st.origBraces) {
               item.brace.x = item.origX;
               item.brace.y = item.origY;
-              syncSummaryNote(item.brace, false);
+              syncSummaryNote(item.brace, false, true);
             }
             for (const en of st.extraNotes || []) {
               en.note.x = en.origX;
@@ -1938,7 +1975,7 @@
             window.PaperControls?.syncPosition?.();
           } else {
             Object.assign(st.brace, st.orig);
-            syncSummaryNote(st.brace, true);
+            syncSummaryNote(st.brace, true, true);
           }
         }
         render();
@@ -1946,12 +1983,12 @@
       }
       if (st.moved) {
         if (st.kind === "move" && st.origBraces) {
-          for (const item of st.origBraces) syncSummaryNote(item.brace, false);
+          for (const item of st.origBraces) syncSummaryNote(item.brace, false, true);
           queuePaperPaint({ cameraOnly: true });
           window.PaperLinks?.render({ skipBraces: true });
           window.PaperControls?.syncPosition?.();
         } else {
-          syncSummaryNote(st.brace, true);
+          syncSummaryNote(st.brace, true, true);
         }
         persistBraces();
       } else if (st.collapseOnClick) {

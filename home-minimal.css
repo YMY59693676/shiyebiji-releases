@@ -115,11 +115,14 @@
   #home[data-variant="2"] .library-header h1 { font-size: 28px; }
 }
 #home[data-variant="2"]{grid-template-columns:88px minmax(0,1fr)}
-#home[data-variant="2"] .sidebar{align-items:center;padding:30px 16px;gap:30px}
-#home[data-variant="2"] .brand{width:48px;height:48px;justify-content:center;padding:0}
+#home[data-variant="2"] .sidebar{align-items:center;padding:max(30px,calc(14px + var(--safe-top,env(safe-area-inset-top,0px)))) 16px max(24px,calc(14px + env(safe-area-inset-bottom,0px)));gap:30px;overflow-y:auto;overflow-x:hidden;scrollbar-width:none;-ms-overflow-style:none}
+#home[data-variant="2"] .sidebar::-webkit-scrollbar{width:0;height:0;display:none}
+.sidebar button,.sidebar a{-webkit-app-region:no-drag}
+#home[data-variant="2"] .brand{width:48px;height:48px;justify-content:center;padding:0;flex:none}
 #home[data-variant="2"] .brand svg{width:26px;height:26px}
-#home[data-variant="2"] nav{padding:0;gap:16px}
-@media(max-width:700px){#home[data-variant="2"]{grid-template-columns:72px minmax(0,1fr)}#home[data-variant="2"] .sidebar{padding:22px 12px}}
+#home[data-variant="2"] nav{padding:0;gap:16px;flex:none}
+#home[data-variant="2"] .sidebar-footer{flex:none}
+@media(max-width:700px){#home[data-variant="2"]{grid-template-columns:72px minmax(0,1fr)}#home[data-variant="2"] .sidebar{padding:max(22px,calc(14px + var(--safe-top,env(safe-area-inset-top,0px)))) 12px max(18px,calc(14px + env(safe-area-inset-bottom,0px)))}#home[data-variant="2"] .library{padding-top:calc(32px + var(--safe-top,env(safe-area-inset-top,0px)))}}
 @media(max-width:360px){#home[data-variant="2"]{grid-template-columns:64px minmax(0,1fr)}#home[data-variant="2"] .sidebar{padding-inline:8px}}
 @media (pointer: coarse) {
   #home[data-variant="2"] .search input { font-size: 16px; }
@@ -382,12 +385,13 @@
   .assets-workbench.page-entering { animation: none; }
 }
 .assets-wb-topbar {
-  height: 60px;
+  min-height: calc(60px * var(--ui-scale, 1) + var(--safe-top, env(safe-area-inset-top, 0px)));
+  height: auto;
   flex: none;
   display: flex;
   align-items: center;
   gap: 14px;
-  padding: 0 22px;
+  padding: var(--safe-top, env(safe-area-inset-top, 0px)) 22px 0;
   background: #fffffb;
   border-bottom: 1px solid #e2e6da;
 }
@@ -864,8 +868,8 @@
   .assets-wb-actions { margin-top: 4px; }
 }
 @media (max-width: 900px) {
-  .assets-wb-topbar { padding: 0 12px; gap: 8px; }
-  .assets-wb-sub, .assets-wb-sep { display: none; }
+  .assets-wb-topbar { padding: var(--safe-top, env(safe-area-inset-top, 0px)) 12px 0; gap: 8px; }
+  .assets-wb-sub, .assets-wb-sep, .assets-wb-list-tip { display: none; }
   .assets-wb-search { width: 150px; }
   .assets-wb-body { grid-template-columns: 1fr; position: relative; }
   .assets-wb-nav {
@@ -908,6 +912,30 @@
     margin-bottom: 4px;
   }
   .assets-wb-portrait { height: 170px; }
+}
+@media (max-width: 640px) {
+  .assets-wb-topbar {
+    flex-wrap: wrap;
+    padding: calc(8px + var(--safe-top, env(safe-area-inset-top, 0px))) 12px 10px;
+    gap: 8px;
+  }
+  .assets-wb-back {
+    max-width: 52vw;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .assets-wb-back .icon { flex: none; }
+  .assets-wb-back > span:last-child {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .assets-wb-title-wrap { flex: 1 1 auto; min-width: 0; }
+  .assets-wb-title-wrap h1 { overflow: hidden; text-overflow: ellipsis; }
+  .assets-wb-top-right { width: 100%; margin-left: 0; }
+  .assets-wb-search { flex: 1; min-width: 0; width: auto; }
 }
 /* Plan 2: Compact 2-Column Color-Stamp Index Strips */
 .asset-grid {
@@ -1225,7 +1253,7 @@
   background: #eff1ea;
   color: #353d31;
 }
-.export-page[hidden] { display: none; }
+.export-page[hidden] { display: none !important; }
 .export-header {
   flex: none;
   z-index: 20;
@@ -1238,7 +1266,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 10px 20px;
+  padding: calc(10px + var(--safe-top, env(safe-area-inset-top, 0px))) 20px 10px;
   border-bottom: 1px solid #ecefe6;
   flex-wrap: wrap;
 }
@@ -2120,18 +2148,31 @@ mark.export-find-hit.current { background: #f2b450; box-shadow: 0 0 0 1px #c7831
 .export-ai-flip-btn[data-flipped="true"] svg {
   transform: rotate(180deg);
 }
+@media (hover: none), (pointer: coarse) {
+  .export-ai-flip-btn {
+    opacity: .9;
+    pointer-events: auto;
+    width: 24px;
+    height: 24px;
+    min-width: 24px;
+    min-height: 24px;
+    top: -26px;
+    transform: scale(1);
+  }
+}
 @media (max-width: 640px) {
-  .export-top-bar { padding: max(8px, env(safe-area-inset-top)) 12px 8px; gap: 7px; }
+  .export-top-bar { padding: max(8px, calc(8px + var(--safe-top, env(safe-area-inset-top, 0px)))) 12px 8px; gap: 7px; }
   .export-nav-left { width: 100%; gap: 6px; flex-wrap: nowrap; }
   .export-back-btn { padding: 5px 8px; min-height: 32px; font-size: 12.5px; }
   .export-home-btn span:last-child { display: none; }
   .export-doc-title { flex: 1 1 auto; min-width: 0; max-width: none; font-size: 14.5px; }
   .export-stats { display: none; }
   .export-select { min-height: 30px; padding: 2px 6px; font-size: 12px; max-width: 108px; }
-  .export-top-actions { width: 100%; justify-content: space-between; gap: 6px; flex-wrap: nowrap; }
+  .export-top-actions { width: 100%; justify-content: space-between; gap: 6px; flex-wrap: wrap; }
   .export-top-actions > .export-btn,
-  .export-top-actions > .export-dropdown { flex: 1 1 0; }
+  .export-top-actions > .export-dropdown { flex: 1 1 auto; min-width: 0; }
   #export-zoom-dropdown { flex: 0 0 auto; }
+  #export-zoom-hud { left: 0; right: auto; max-width: calc(100vw - 24px); }
   .export-top-actions > .export-dropdown > .export-btn { width: 100%; }
   .export-btn { padding: 5px 8px; font-size: 12.5px; justify-content: center; }
   .export-format-bar {
@@ -2147,7 +2188,7 @@ mark.export-find-hit.current { background: #f2b450; box-shadow: 0 0 0 1px #c7831
   .export-toc {
     position: fixed;
     left: 0;
-    top: max(122px, calc(116px + env(safe-area-inset-top)));
+    top: max(122px, calc(116px + var(--safe-top, env(safe-area-inset-top, 0px))));
     bottom: 0;
     z-index: 38;
     width: min(270px, 78vw);
@@ -2159,11 +2200,6 @@ mark.export-find-hit.current { background: #f2b450; box-shadow: 0 0 0 1px #c7831
   .export-sheet { width: 100% !important; max-width: 100%; min-height: 70vh; padding: 24px 18px; }
   .export-ai-review-bar { padding: 7px 12px; gap: 6px; }
   .export-ai-popover { width: calc(100vw - 20px); }
-}
-@supports (padding-top: env(safe-area-inset-top)) {
-  #home[data-variant="2"] .sidebar { padding-top: max(14px, env(safe-area-inset-top)); padding-bottom: max(14px, env(safe-area-inset-bottom)); }
-  .editor-header { padding-top: env(safe-area-inset-top); }
-  .assets-wb-topbar { padding-top: env(safe-area-inset-top); }
 }
 
 /* Public Web Access Lock Screen (only active on HTTPS web deployments, never desktop Electron) */
@@ -2404,7 +2440,13 @@ body:has(#splash:not([hidden])) .desktop-drag-bar { height: 34px; }
 .desktop-win-btn.is-close:hover { background: rgba(164, 74, 59, .16); color: #a44a3b; }
 
 html.is-desktop-frameless .assets-wb-topbar,
-html.is-desktop-frameless .export-top-bar { -webkit-app-region: drag; }
+html.is-desktop-frameless .export-top-bar,
+body.is-desktop .assets-wb-topbar,
+body.is-desktop .export-top-bar,
+body.is-mac .assets-wb-topbar,
+body.is-mac .export-top-bar,
+body.platform-darwin .assets-wb-topbar,
+body.platform-darwin .export-top-bar { -webkit-app-region: drag; }
 html.is-desktop-frameless .assets-wb-topbar button,
 html.is-desktop-frameless .assets-wb-topbar input,
 html.is-desktop-frameless .assets-wb-topbar select,
@@ -2412,27 +2454,81 @@ html.is-desktop-frameless .assets-wb-topbar label,
 html.is-desktop-frameless .export-top-bar button,
 html.is-desktop-frameless .export-top-bar input,
 html.is-desktop-frameless .export-top-bar select,
-html.is-desktop-frameless .export-top-bar label { -webkit-app-region: no-drag; }
+html.is-desktop-frameless .export-top-bar label,
+body.is-desktop .assets-wb-topbar button,
+body.is-desktop .assets-wb-topbar input,
+body.is-desktop .assets-wb-topbar select,
+body.is-desktop .assets-wb-topbar label,
+body.is-desktop .export-top-bar button,
+body.is-desktop .export-top-bar input,
+body.is-desktop .export-top-bar select,
+body.is-desktop .export-top-bar label,
+body.is-mac .assets-wb-topbar button,
+body.is-mac .assets-wb-topbar input,
+body.is-mac .assets-wb-topbar select,
+body.is-mac .assets-wb-topbar label,
+body.is-mac .export-top-bar button,
+body.is-mac .export-top-bar input,
+body.is-mac .export-top-bar select,
+body.is-mac .export-top-bar label,
+body.platform-darwin .assets-wb-topbar button,
+body.platform-darwin .assets-wb-topbar input,
+body.platform-darwin .assets-wb-topbar select,
+body.platform-darwin .assets-wb-topbar label,
+body.platform-darwin .export-top-bar button,
+body.platform-darwin .export-top-bar input,
+body.platform-darwin .export-top-bar select,
+body.platform-darwin .export-top-bar label { -webkit-app-region: no-drag; }
 
 html.is-desktop-frameless[data-platform="win32"] .home-scrollbar,
-html.is-desktop-frameless[data-platform="linux"] .home-scrollbar { top: 46px; }
-html.is-desktop-frameless[data-platform="win32"] .assets-wb-topbar,
-html.is-desktop-frameless[data-platform="linux"] .assets-wb-topbar,
-html.is-desktop-frameless[data-platform="win32"] .export-top-bar,
-html.is-desktop-frameless[data-platform="linux"] .export-top-bar { padding-right: 136px; }
-html.is-desktop-frameless[data-platform="win32"] .editor-header .editor-actions,
-html.is-desktop-frameless[data-platform="linux"] .editor-header .editor-actions { right: 14px; top: 44px; }
-html.is-desktop-frameless[data-platform="win32"] .editor.agent-open .editor-actions,
-html.is-desktop-frameless[data-platform="linux"] .editor.agent-open .editor-actions { right: calc(var(--agent-inset) + 14px); top: 24px; }
-html.is-desktop-frameless[data-platform="win32"] .agent-header,
-html.is-desktop-frameless[data-platform="linux"] .agent-header { padding-top: 44px; }
+html.is-desktop-frameless[data-platform="linux"] .home-scrollbar,
+body.is-desktop:not(.is-mac):not(.platform-darwin) .home-scrollbar { top: 46px; }
+html.is-desktop-frameless[data-platform="win32"] #home[data-variant="2"] .sidebar,
+html.is-desktop-frameless[data-platform="linux"] #home[data-variant="2"] .sidebar,
+body.is-desktop:not(.is-mac):not(.platform-darwin) #home[data-variant="2"] .sidebar { padding-top: max(36px, calc(30px * var(--ui-scale, 1))); }
+html.is-desktop-frameless[data-platform="win32"] #home .library,
+html.is-desktop-frameless[data-platform="linux"] #home .library,
+body.is-desktop:not(.is-mac):not(.platform-darwin) #home .library { padding-top: max(52px, calc(64px * var(--ui-scale, 1))); }
+html.is-desktop-frameless[data-platform="win32"] #assets-page .assets-wb-topbar,
+html.is-desktop-frameless[data-platform="linux"] #assets-page .assets-wb-topbar,
+body.is-desktop:not(.is-mac):not(.platform-darwin) #assets-page .assets-wb-topbar { padding-right: 136px; }
+html.is-desktop-frameless[data-platform="win32"] #export-page .export-top-bar,
+html.is-desktop-frameless[data-platform="linux"] #export-page .export-top-bar,
+body.is-desktop:not(.is-mac):not(.platform-darwin) #export-page .export-top-bar { padding-right: 136px; }
+html.is-desktop-frameless[data-platform="win32"] #editor:not([hidden]) .editor-header .editor-actions,
+html.is-desktop-frameless[data-platform="linux"] #editor:not([hidden]) .editor-header .editor-actions,
+body.is-desktop:not(.is-mac):not(.platform-darwin) #editor:not([hidden]) .editor-header .editor-actions { right: 14px; top: 46px; }
+html.is-desktop-frameless[data-platform="win32"] #editor:not([hidden]).agent-open .editor-header .editor-actions,
+html.is-desktop-frameless[data-platform="linux"] #editor:not([hidden]).agent-open .editor-header .editor-actions,
+body.is-desktop:not(.is-mac):not(.platform-darwin) #editor:not([hidden]).agent-open .editor-header .editor-actions { right: calc(var(--agent-inset) + 14px); top: 46px; }
+html.is-desktop-frameless[data-platform="win32"] #editor .agent-header,
+html.is-desktop-frameless[data-platform="linux"] #editor .agent-header,
+body.is-desktop:not(.is-mac):not(.platform-darwin) #editor .agent-header { padding-top: 46px; }
+html.is-desktop-frameless[data-platform="win32"] #editor .canvas-search-bar,
+html.is-desktop-frameless[data-platform="linux"] #editor .canvas-search-bar,
+body.is-desktop:not(.is-mac):not(.platform-darwin) #editor .canvas-search-bar { top: calc(56px + 44px * var(--ui-scale, 1)); }
+html.is-desktop-frameless[data-platform="win32"] .appearance-panel,
+html.is-desktop-frameless[data-platform="linux"] .appearance-panel,
+body.is-desktop:not(.is-mac):not(.platform-darwin) .appearance-panel { top: calc(54px + 44px * var(--ui-scale, 1)); }
 
-html.is-desktop-frameless[data-platform="darwin"]:not(.is-mac-fullscreen) #home .sidebar { padding-top: 54px; }
-html.is-desktop-frameless[data-platform="darwin"]:not(.is-mac-fullscreen) .assets-wb-topbar,
-html.is-desktop-frameless[data-platform="darwin"]:not(.is-mac-fullscreen) .export-top-bar { padding-left: 96px; }
-html.is-desktop-frameless[data-platform="darwin"]:not(.is-mac-fullscreen) .editor-header #back { left: 18px; top: 38px; }
-html.is-desktop-frameless[data-platform="darwin"]:not(.is-mac-fullscreen) .editor-header .board-name-wrap { left: 72px; top: 38px; }
-html.is-desktop-frameless[data-platform="darwin"]:not(.is-mac-fullscreen) .drawer-content { padding-top: 48px; }
+html.is-desktop-frameless[data-platform="darwin"]:not(.is-mac-fullscreen) #home[data-variant="2"] .sidebar,
+html:not(.is-mac-fullscreen) body.is-mac:not(.is-mac-fullscreen) #home[data-variant="2"] .sidebar,
+html:not(.is-mac-fullscreen) body.platform-darwin:not(.is-mac-fullscreen) #home[data-variant="2"] .sidebar { padding-top: max(54px, calc(30px * var(--ui-scale, 1))); }
+html.is-desktop-frameless[data-platform="darwin"]:not(.is-mac-fullscreen) #assets-page .assets-wb-topbar,
+html.is-desktop-frameless[data-platform="darwin"]:not(.is-mac-fullscreen) #export-page .export-top-bar,
+html:not(.is-mac-fullscreen) body.is-mac:not(.is-mac-fullscreen) #assets-page .assets-wb-topbar,
+html:not(.is-mac-fullscreen) body.is-mac:not(.is-mac-fullscreen) #export-page .export-top-bar,
+html:not(.is-mac-fullscreen) body.platform-darwin:not(.is-mac-fullscreen) #assets-page .assets-wb-topbar,
+html:not(.is-mac-fullscreen) body.platform-darwin:not(.is-mac-fullscreen) #export-page .export-top-bar { padding-left: 96px; }
+html.is-desktop-frameless[data-platform="darwin"]:not(.is-mac-fullscreen) #editor .editor-header #back,
+html:not(.is-mac-fullscreen) body.is-mac:not(.is-mac-fullscreen) #editor .editor-header #back,
+html:not(.is-mac-fullscreen) body.platform-darwin:not(.is-mac-fullscreen) #editor .editor-header #back { left: 18px; top: 42px; }
+html.is-desktop-frameless[data-platform="darwin"]:not(.is-mac-fullscreen) #editor .editor-header .board-name-wrap,
+html:not(.is-mac-fullscreen) body.is-mac:not(.is-mac-fullscreen) #editor .editor-header .board-name-wrap,
+html:not(.is-mac-fullscreen) body.platform-darwin:not(.is-mac-fullscreen) #editor .editor-header .board-name-wrap { left: 72px; top: 42px; }
+html.is-desktop-frameless[data-platform="darwin"]:not(.is-mac-fullscreen) #editor .drawer-content,
+html:not(.is-mac-fullscreen) body.is-mac:not(.is-mac-fullscreen) #editor .drawer-content,
+html:not(.is-mac-fullscreen) body.platform-darwin:not(.is-mac-fullscreen) #editor .drawer-content { padding-top: 48px; }
 .desktop-update-banner[hidden] { display: none !important; }
 .desktop-update-text { display: grid; gap: 2px; min-width: 0; }
 .desktop-update-text strong { font-size: 13px; color: #2b3d25; font-weight: 600; }

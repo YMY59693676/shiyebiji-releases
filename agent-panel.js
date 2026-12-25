@@ -2359,10 +2359,12 @@
     keyInput.type = "password";
     keyInput.autocomplete = "off";
     keyInput.spellcheck = false;
-    keyInput.placeholder = ch.mode.startsWith("builtin")
-      ? "留空则继续使用内置体验通道；填 sk-... 可切到你自己的 Key"
-      : "粘贴你的 DeepSeek Key（sk-...）";
-    keyInput.value = cfg.userKey;
+    keyInput.placeholder = cfg.userKey
+      ? `已保存密钥（${cfg.userKey.slice(0, 4)}••••${cfg.userKey.slice(-4)} · 留空保持不变，粘贴新 Key 覆盖）`
+      : ch.mode.startsWith("builtin")
+        ? "留空则继续使用内置体验通道；填 sk-... 可切到你自己的 Key"
+        : "粘贴你的 DeepSeek Key（sk-...）";
+    keyInput.value = "";
     const toggleEye = button("显示", () => {
       const showing = keyInput.type === "text";
       keyInput.type = showing ? "password" : "text";
@@ -2395,16 +2397,17 @@
     const actions = make("div", "agent-settings-actions");
     const saveBtn = button("保存设置", () => {
       const customId = customModelInput.value.trim();
-      const nextKey = keyInput.value.trim();
-      window.AgentPanel.saveApiConfig({
-        userKey: nextKey,
+      const typedKey = keyInput.value.trim();
+      const patch = {
         model: customId || modelSel.value,
         agentEffort: effortSel.value,
         exportModel: expModelSel.value,
         exportEffort: expEffortSel.value,
         customBaseUrl: epInput.value.trim(),
-      });
-      if (nextKey) refreshRemoteModels({ customBaseUrl: epInput.value.trim(), apiKey: nextKey }).catch(() => {});
+      };
+      if (typedKey) patch.userKey = typedKey;
+      window.AgentPanel.saveApiConfig(patch);
+      if (typedKey) refreshRemoteModels({ customBaseUrl: epInput.value.trim(), apiKey: typedKey }).catch(() => {});
       settingsOpen = false;
       render();
       showToast?.("DeepSeek 模型与密钥设置已保存");
@@ -2418,8 +2421,9 @@
       testOut.textContent = "正在连接 DeepSeek 测试…";
       try {
         const chosenModel = customModelInput.value.trim() || modelSel.value;
+        const typedKey = keyInput.value.trim();
         const res = await runConnectionTest({
-          apiKey: keyInput.value.trim(),
+          apiKey: typedKey || undefined,
           customBaseUrl: epInput.value.trim(),
           model: chosenModel,
           effort: effortSel.value,
@@ -3456,7 +3460,7 @@
         exportEffort: cfg.exportEffort,
         remoteModels: cfg.remoteModels,
         hasUserKey: Boolean(cfg.userKey),
-        userKey: cfg.userKey,
+        userKeyMasked: cfg.userKey ? `${cfg.userKey.slice(0, 4)}••••${cfg.userKey.slice(-4)}` : "",
         customBaseUrl: cfg.customBaseUrl,
       };
     },

@@ -320,7 +320,8 @@ function normalizeWorkspaceState(target) {
     board.items = Array.isArray(board.items) ? board.items.filter(it => it && typeof it === "object") : [];
     if (Array.isArray(board.images) && board.images.length) {
       for (const img of board.images) {
-        if (!img?.src) continue;
+        const safeLegacySrc = typeof img?.src === "string" && (window.MediaStore?.isRef?.(img.src) || /^data:image\/(png|jpeg|jpg|webp|gif);base64,/i.test(img.src));
+        if (!safeLegacySrc) continue;
         board.notes.push({
           id: String(img.id || createId()),
           title: String(img.caption || img.linkTerms || "图片纸片"),
@@ -377,7 +378,15 @@ function normalizeWorkspaceState(target) {
         b.title = String(b.title || "未命名画布");
         b.paper = Number.isInteger(b.paper) ? clamp(b.paper, 0, papers.length - 1) : 2;
         b.appearance = PaperSurface.normalizeAppearance(b.paper, b.appearance);
-        b.notes = Array.isArray(b.notes) ? b.notes : [];
+        b.notes = Array.isArray(b.notes)
+          ? b.notes.filter(n => n && typeof n === "object").map(n => {
+              if (typeof n.image === "string" && n.image) {
+                const safeImg = window.MediaStore?.isRef?.(n.image) || /^data:image\/(png|jpeg|jpg|webp|gif);base64,/i.test(n.image);
+                if (!safeImg) n.image = "";
+              }
+              return n;
+            })
+          : [];
         b.items = Array.isArray(b.items) ? b.items : [];
         b.deletedAt = Number(b.deletedAt) || Date.now();
         return b;
@@ -403,7 +412,7 @@ function normalizeWorkspaceState(target) {
           linkTerms: name,
           project: rawProject.slice(0, 60),
           summary: String(item.summary || "").trim().slice(0, 120),
-          body: String(item.body || "").trim().slice(0, 4000),
+          body: String(item.body || "").trim().slice(0, 6000),
           image: typeof item.image === "string" && (window.MediaStore?.isRef?.(item.image) || /^data:image\/(png|jpeg|jpg|webp|gif);base64,/i.test(item.image)) ? item.image : "",
         };
       });
@@ -446,9 +455,34 @@ function computeBoardContentSig(board) {
       t: board.title || "",
       p: board.paper,
       a: board.appearance || null,
+      ad: board.activeDraftId || "",
+      o: board.order || [],
+      d: (board.drafts || []).map(dr => ({
+        id: dr.id,
+        name: dr.name,
+        order: dr.order || [],
+        chapterUnit: dr.chapterUnit || "章",
+        chapters: dr.chapters || [],
+        exportOverrides: dr.exportOverrides || null,
+      })),
       n: (board.notes || []).map(n => ({
-        id: n.id, x: n.x, y: n.y, w: n.w, title: n.title || "", text: n.text || "",
-        color: n.color, style: n.style, font: n.font, size: n.size, align: n.align,
+        id: n.id,
+        x: n.x,
+        y: n.y,
+        width: n.width,
+        imageWidth: n.imageWidth || 0,
+        tilt: n.tilt || 0,
+        locked: Boolean(n.locked),
+        paperTitle: n.paperTitle || "",
+        body: typeof paperText === "function" ? paperText(n) : (n.body || n.text || ""),
+        paperColor: n.paperColor || "",
+        textStyle: n.textStyle || null,
+        entityKind: n.entityKind || "",
+        linkTerms: n.linkTerms || "",
+        imageLen: typeof n.image === "string" ? n.image.length : 0,
+        imageHead: typeof n.image === "string" ? n.image.slice(0, 32) : "",
+        contentsLen: Array.isArray(n.contents) ? n.contents.length : 0,
+        inkCount: Array.isArray(n.contents) ? n.contents.filter(c => c?.kind === "ink").length : 0,
       })),
       i: (board.items || []).map(it => {
         if (!it) return null;
@@ -457,8 +491,10 @@ function computeBoardContentSig(board) {
         delete copy._renderedHeight;
         return copy;
       }),
-      l: board.links || [],
+      c: board.connections || [],
+      ls: board.linkStyle || null,
       b: board.braces || [],
+      bs: board.braceStyle || null,
       g: board.groups || [],
       bm: board.bookmarks || null,
     });
@@ -470,14 +506,23 @@ function computeBoardContentSig(board) {
 function countBoardStats(board) {
   if (!board) return { noteCount: 0, charCount: 0, groupCount: 0 };
   const notes = Array.isArray(board.notes) ? board.notes : [];
+  if (typeof computeBoardWordStats === "function") {
+    const ws = computeBoardWordStats(board);
+    return {
+      noteCount: notes.length,
+      charCount: ws?.totalChars || 0,
+      groupCount: Array.isArray(board.groups) ? board.groups.length : 0,
+    };
+  }
   const items = Array.isArray(board.items) ? board.items : [];
   let chars = 0;
   const countText = s => String(s || "").replace(/\s+/g, "").length;
   for (const n of notes) {
-    chars += countText(n.title) + countText(n.text);
+    const bodyStr = typeof paperText === "function" ? paperText(n) : (n.body || n.text || "");
+    chars += countText(n.paperTitle) + countText(bodyStr);
   }
   for (const it of items) {
-    if (it?.type === "text") chars += countText(it.text);
+    if (it?.kind === "text" || it?.type === "text") chars += countText(it.text);
   }
   return {
     noteCount: notes.length,
@@ -598,10 +643,37 @@ function save(options = {}) {
   commitSaveNow(options);
 }
 function flushPendingSave() {
+  try {
+    if (typeof inlineEdit !== "undefined" && inlineEdit?.flush) inlineEdit.flush();
+    else if (typeof finishInlinePaper === "function") finishInlinePaper(true, false);
+  } catch {}
+  try { if (typeof finishTextEditing === "function") finishTextEditing(); } catch {}
+  try {
+    const activeExportEd = $("export-sheet-body")?.querySelector?.('[contenteditable="true"]');
+    if (activeExportEd) {
+      if (activeExportEd.matches("p[data-export-item][data-export-para]")) syncExportParagraphFromDom(activeExportEd);
+      else if (activeExportEd.matches("h3[data-export-title]")) syncExportTitleFromDom(activeExportEd);
+    }
+    if (!$("export-page")?.hidden && exportState?.dirtyText && exportState?.savedLocalOnly) {
+      persistExportLocalOverridesToDraft();
+    }
+  } catch {}
+  if (typeof assetInlineSaveTimer !== "undefined" && assetInlineSaveTimer) {
+    clearTimeout(assetInlineSaveTimer);
+    assetInlineSaveTimer = 0;
+    pendingSave = true;
+  }
   if (pendingSave || saveTimer || saveIdleHandle) commitSaveNow({ nonContent: true });
   window.MediaStore?.flushWrites?.();
 }
 window.addEventListener("pagehide", flushPendingSave);
+window.addEventListener("beforeunload", event => {
+  flushPendingSave();
+  if (!window.ShiyeDesktop?.isDesktop && !$("export-page")?.hidden && ((exportState?.dirtyText && !exportState?.savedLocalOnly) || exportAiReview)) {
+    event.preventDefault();
+    event.returnValue = "";
+  }
+});
 document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "hidden") flushPendingSave();
 });
@@ -1127,6 +1199,10 @@ function restoreBoardFromTrash(boardId) {
   state.boards.unshift(board);
   save();
   renderHome();
+  window.MediaStore?.hydrateState?.({ boards: [board], assets: [] }, () => {
+    refreshHydratedMediaUI();
+    if (!$("home").hidden) renderHome();
+  });
   showToast(`已还原画布「${board.title}」`);
   return true;
 }
@@ -1315,6 +1391,10 @@ function importBoardsAsNewFromHome(raw) {
   }
   save();
   renderHome();
+  window.MediaStore?.hydrateState?.({ boards: created, assets: [] }, () => {
+    refreshHydratedMediaUI();
+    if (!$("home").hidden) renderHome();
+  });
   window.CloudSync?.refreshStatus?.();
   const msg = created.length === 1
     ? `已导入新画布「${created[0].title}」`
@@ -1348,15 +1428,22 @@ function importSingleBoard(targetBoard, raw, skipConfirm = false) {
     state.boards[idx] = nextBoard;
     if (active?.id === prev.id) {
       active = nextBoard;
+      if (typeof resetCanvasSession === "function") resetCanvasSession();
       if (!$("editor").hidden) {
         $("board-title").textContent = active.title;
         $("paper").value = active.paper;
         renderEditor();
+      } else if (!$("export-page").hidden) {
+        prepareExportPageDom();
       }
     }
     $("dialog").close();
     save();
     renderHome();
+    window.MediaStore?.hydrateState?.({ boards: [nextBoard], assets: [] }, () => {
+      refreshHydratedMediaUI();
+      if (!$("home").hidden) renderHome();
+    });
     window.CloudSync?.refreshStatus?.();
     $("announce").textContent = `已导入并覆盖画布「${nextBoard.title}」。`;
     showToast(`已导入并覆盖画布「${nextBoard.title}」`);
@@ -1373,6 +1460,10 @@ function importSingleBoard(targetBoard, raw, skipConfirm = false) {
     $("dialog").close();
     save();
     renderHome();
+    window.MediaStore?.hydrateState?.({ boards: [newBoardCopy], assets: [] }, () => {
+      refreshHydratedMediaUI();
+      if (!$("home").hidden) renderHome();
+    });
     window.CloudSync?.refreshStatus?.();
     $("announce").textContent = `已另存为新画布「${newBoardCopy.title}」。`;
     showToast(`已将导入画布另存为「${newBoardCopy.title}」`);
@@ -1401,13 +1492,33 @@ function importWorkspaceBackup(raw, skipConfirm = false) {
     return false;
   }
   const applyImport = () => {
+    try { finishInlinePaper?.(false, false); } catch {}
+    try { finishTextEditing?.(); } catch {}
+    if (typeof resetCanvasSession === "function") resetCanvasSession();
+    active = null;
+    boardDirtyFormal.clear();
+    boardLastContentSig.clear();
+    exportState.dirtyText = false;
+    exportState.savedLocalOnly = false;
+    exportAiReview = null;
     state = next;
     if (typeof penStyle === "function") state.penStyle = penStyle(state.penStyle);
     $("dialog").close();
+    if (!$("editor").hidden || !$("export-page").hidden) {
+      hideAllPages();
+      $("home").hidden = false;
+      $("home-library").hidden = false;
+    }
     save();
     renderHome();
     if (typeof renderAssetsPage === "function" && !$("assets-page").hidden) renderAssetsPage();
     if (typeof renderAssetDock === "function") renderAssetDock();
+    window.MediaStore?.hydrateState?.(state, () => {
+      refreshHydratedMediaUI();
+      if (!$("home").hidden) renderHome();
+      if (!$("assets-page").hidden && typeof renderAssetsPage === "function") renderAssetsPage();
+    });
+    window.CloudSync?.refreshStatus?.();
     $("announce").textContent = `已恢复 ${state.boards.length} 个画布。`;
     showToast(`已从备份恢复 ${state.boards.length} 个画布`);
   };
@@ -4040,8 +4151,10 @@ function renderExportToc() {
     onlyBtn.title = `仅预览与导出「${g.title}」`;
     onlyBtn.addEventListener("click", () => {
       exportState.chapterScope = exportState.chapterScope === g.id ? "all" : g.id;
+      if (innerWidth <= 640) exportState.tocOpen = false;
       syncExportChapterSelect();
       syncExportControls();
+      renderExportToc();
       renderExportSheet();
     });
     row.append(jumpBtn, onlyBtn);
@@ -4075,6 +4188,8 @@ function loadExportItemsForDraft(draftId) {
   // Map valid notes while preserving exact chapter boundaries!
   const rawOrder = draft.order || [];
   const rawChapters = normalizeDraftChapters(draft.chapters, rawOrder.length, draft.chapterUnit);
+  const savedOverrides = (draft.exportOverrides && typeof draft.exportOverrides === "object") ? draft.exportOverrides : null;
+  let restoredAnyOverride = false;
   const items = [];
   const oldToNew = new Array(rawOrder.length + 1).fill(0);
   for (let i = 0; i < rawOrder.length; i++) {
@@ -4082,21 +4197,30 @@ function loadExportItemsForDraft(draftId) {
     const note = active.notes.find(n => n.id === rawOrder[i]);
     if (!note) continue;
     const hasInk = note.contents.some(c => c.kind === "ink");
-    const rawText = paperText(note) || (isTitleOnlyPaper(note) ? note.paperTitle.trim() : "");
+    const titleOnly = !hasInk && typeof isTitleOnlyPaper === "function" && isTitleOnlyPaper(note);
+    const rawText = paperText(note) || (titleOnly ? note.paperTitle.trim() : "");
     const cleanTitle = String(note.paperTitle || "").trim();
+    const ov = !hasInk && savedOverrides ? savedOverrides[note.id] : null;
+    const curText = ov && typeof ov.text === "string" ? ov.text : rawText;
+    const curTitle = ov && typeof ov.title === "string" ? ov.title : cleanTitle;
+    if (ov && (curText !== rawText || curTitle !== cleanTitle)) restoredAnyOverride = true;
     items.push({
       noteId: note.id,
-      title: cleanTitle,
+      isTitleOnly: titleOnly,
+      title: curTitle,
       originalTitle: cleanTitle,
       hasInk,
       noteSnapshot: hasInk ? structuredClone(note) : null,
-      text: rawText,
+      text: curText,
       originalText: rawText,
-      paragraphs: hasInk ? null : buildExportParagraphs(rawText),
+      paragraphs: hasInk ? null : (Array.isArray(ov?.paragraphs) && ov.paragraphs.length ? structuredClone(ov.paragraphs) : buildExportParagraphs(curText)),
     });
   }
   oldToNew[rawOrder.length] = items.length;
   exportState.items = items;
+  exportState.dirtyText = restoredAnyOverride;
+  exportState.savedLocalOnly = restoredAnyOverride;
+  resetExportUndoHistory();
 
   if (!rawChapters.length) {
     exportState.chapters = [{ id: "__all__", title: "", isImplicit: true, startIndex: 0, endIndex: items.length }];
@@ -4121,6 +4245,7 @@ function loadExportItemsForDraft(draftId) {
 }
 function prepareExportPageDom() {
   if (!active) return;
+  if (window.innerWidth <= 640) exportState.tocOpen = false;
   ensureBoardDrafts(active);
   loadExportItemsForDraft(active.activeDraftId);
   const sel = $("export-version-select");
@@ -4134,6 +4259,7 @@ function prepareExportPageDom() {
   sel.hidden = active.drafts.length <= 1;
   closeExportPopovers();
   syncExportControls();
+  renderExportToc();
   renderExportSheet();
 }
 function openExportPage() {
@@ -4148,6 +4274,125 @@ function openExportPage() {
   $("export-page").hidden = false;
   enterPage($("export-page"));
   prepareExportPageDom();
+}
+let exportUndoStack = [];
+let exportRedoStack = [];
+let exportTypingUndoArmed = true;
+function resetExportUndoHistory() {
+  exportUndoStack = [];
+  exportRedoStack = [];
+  exportTypingUndoArmed = true;
+}
+function snapshotExportEditableItems() {
+  return JSON.stringify((exportState.items || []).map(it => it?.hasInk ? null : {
+    noteId: it.noteId,
+    isTitleOnly: Boolean(it.isTitleOnly),
+    title: it.title,
+    text: it.text,
+    paragraphs: it.paragraphs,
+  }));
+}
+function pushExportUndoSnapshot() {
+  if (!exportState?.items?.length) return;
+  const snap = snapshotExportEditableItems();
+  if (exportUndoStack.length && exportUndoStack[exportUndoStack.length - 1] === snap) return;
+  exportUndoStack.push(snap);
+  if (exportUndoStack.length > 60) exportUndoStack.shift();
+  exportRedoStack = [];
+}
+function undoExportEdit(redo = false) {
+  if (exportAiReview) return false;
+  const activeEd = $("export-sheet-body")?.querySelector?.('[contenteditable="true"]');
+  if (activeEd) {
+    if (activeEd.matches("p[data-export-item][data-export-para]")) syncExportParagraphFromDom(activeEd);
+    else if (activeEd.matches("h3[data-export-title]")) syncExportTitleFromDom(activeEd);
+    activeEd.removeAttribute("contenteditable");
+  }
+  const from = redo ? exportRedoStack : exportUndoStack;
+  if (!from.length) return false;
+  const curSnap = snapshotExportEditableItems();
+  (redo ? exportUndoStack : exportRedoStack).push(curSnap);
+  const parsed = JSON.parse(from.pop());
+  (exportState.items || []).forEach((it, idx) => {
+    const saved = parsed[idx];
+    if (!it || it.hasInk || !saved) return;
+    it.title = saved.title;
+    it.text = saved.text;
+    it.paragraphs = saved.paragraphs;
+  });
+  exportTypingUndoArmed = true;
+  exportState.savedLocalOnly = false;
+  savedExportSelection = null;
+  refreshExportDirtyIndicators();
+  syncExportControls();
+  renderExportSheet();
+  return true;
+}
+function sanitizeExportParaHtml(rawHtml, fallbackText = "") {
+  if (!rawHtml || typeof rawHtml !== "string") return null;
+  try {
+    const doc = new DOMParser().parseFromString(`<div>${rawHtml}</div>`, "text/html");
+    const host = doc.body.firstElementChild;
+    if (!host) return null;
+    const allowedKeys = new Set(["font", "size", "bold", "italic", "color"]);
+    const cleanTree = root => {
+      for (const child of [...root.childNodes]) {
+        if (child.nodeType === 8) { child.remove(); continue; }
+        if (child.nodeType !== 1) continue;
+        const tag = child.tagName.toLowerCase();
+        if (tag === "script" || tag === "style" || tag === "iframe" || tag === "object" || tag === "embed") {
+          child.remove();
+          continue;
+        }
+        cleanTree(child);
+        if (tag === "span" && child.classList.contains("export-run")) {
+          const cleanSpan = document.createElement("span");
+          cleanSpan.className = "export-run";
+          for (const attr of [...child.attributes]) {
+            if (attr.name.startsWith("data-") && allowedKeys.has(attr.name.slice(5))) {
+              cleanSpan.setAttribute(attr.name, attr.value);
+            }
+          }
+          syncExportRunStyle(cleanSpan);
+          cleanSpan.append(...child.childNodes);
+          child.replaceWith(cleanSpan);
+        } else {
+          child.replaceWith(...child.childNodes);
+        }
+      }
+    };
+    cleanTree(host);
+    if (fallbackText && host.textContent !== fallbackText) return null;
+    return host.querySelector("span.export-run") ? host.innerHTML : null;
+  } catch {
+    return null;
+  }
+}
+function persistExportLocalOverridesToDraft() {
+  if (!active) return;
+  ensureBoardDrafts(active);
+  const draft = active.drafts.find(d => d.id === exportState.draftId) || currentDraft(active);
+  if (!draft) return;
+  const changed = getModifiedExportItems();
+  if (!changed.length) {
+    delete draft.exportOverrides;
+    return;
+  }
+  const map = {};
+  for (const it of changed) {
+    map[it.noteId] = {
+      title: it.title,
+      text: it.text,
+      paragraphs: Array.isArray(it.paragraphs) ? structuredClone(it.paragraphs) : null,
+    };
+  }
+  draft.exportOverrides = map;
+}
+function clearExportLocalOverridesOnDraft() {
+  if (!active) return;
+  ensureBoardDrafts(active);
+  const draft = active.drafts.find(d => d.id === exportState.draftId) || currentDraft(active);
+  if (draft && draft.exportOverrides) delete draft.exportOverrides;
 }
 function getModifiedExportItems() {
   return (exportState.items || []).filter(item => {
@@ -4274,6 +4519,7 @@ function syncExportEditsToCanvas() {
   if (!changed.length) {
     exportState.dirtyText = false;
     exportState.savedLocalOnly = false;
+    clearExportLocalOverridesOnDraft();
     syncExportControls();
     refreshExportDirtyIndicators();
     return 0;
@@ -4283,26 +4529,41 @@ function syncExportEditsToCanvas() {
   for (const item of changed) {
     const note = active.notes.find(n => n.id === item.noteId);
     if (note && !note.contents.some(c => c.kind === "ink")) {
-      const firstText = note.contents.find(c => c.kind === "text");
-      const style = firstText && typeof textStyle === "function"
-        ? textStyle(firstText)
-        : (typeof paperBodyStyle === "function" ? paperBodyStyle(note) : { fontSize: 19, fontFamily: "serif" });
-      const extra = firstText?.fontScale ? { fontScale: firstText.fontScale, fontWeight: firstText.fontWeight } : {};
-      const keepW = Math.max(120, Number(firstText?.w) || ((note.width || 300) - 40));
-      const newH = typeof textHeight === "function" ? textHeight(item.text, keepW, { ...style, ...extra }, true) : 40;
-      note.contents = item.text.trim()
-        ? [{ id: firstText?.id || createId(), kind: "text", ...style, ...extra, x: 0, y: 0, w: keepW, h: newH, text: item.text }]
-        : [];
-      note.text = item.text;
-      if (String(item.title || "") !== String(item.originalTitle || "")) {
-        note.paperTitle = String(item.title || "").trim();
+      const oldPaperTitle = String(note.paperTitle || "").trim();
+      if (item.isTitleOnly && !String(item.text || "").includes("\n")) {
+        const nextTitle = String(item.text || item.title || "").trim();
+        note.paperTitle = nextTitle;
+        note.contents = [];
+        note.text = "";
+        item.title = nextTitle;
+      } else {
+        const firstText = note.contents.find(c => c.kind === "text");
+        const style = firstText && typeof textStyle === "function"
+          ? textStyle(firstText)
+          : (typeof paperBodyStyle === "function" ? paperBodyStyle(note) : { fontSize: 19, fontFamily: "serif" });
+        const extra = firstText?.fontScale ? { fontScale: firstText.fontScale, fontWeight: firstText.fontWeight } : {};
+        const keepW = Math.max(120, Number(firstText?.w) || ((note.width || 300) - 40));
+        const newH = typeof textHeight === "function" ? textHeight(item.text, keepW, { ...style, ...extra }, true) : 40;
+        note.contents = item.text.trim()
+          ? [{ id: firstText?.id || createId(), kind: "text", ...style, ...extra, x: 0, y: 0, w: keepW, h: newH, text: item.text }]
+          : [];
+        note.text = item.text;
+        item.isTitleOnly = false;
+        if (String(item.title || "") !== String(item.originalTitle || "")) {
+          note.paperTitle = String(item.title || "").trim();
+        }
       }
       if (typeof normalizePaperNote === "function") normalizePaperNote(note);
+      const newPaperTitle = String(note.paperTitle || "").trim();
+      if (oldPaperTitle && newPaperTitle && oldPaperTitle !== newPaperTitle && typeof syncLinkedEntityRename === "function") {
+        try { syncLinkedEntityRename(note, oldPaperTitle, newPaperTitle); } catch {}
+      }
       updatedCount++;
     }
     item.originalText = item.text;
     item.originalTitle = item.title;
   }
+  clearExportLocalOverridesOnDraft();
   exportState.dirtyText = false;
   exportState.savedLocalOnly = false;
   active.updated = Date.now();
@@ -4337,7 +4598,9 @@ function openExportSaveDialog(options = {}) {
   const localBtn = button("仅保存在导出页", () => {
     $("dialog").close();
     exportState.savedLocalOnly = true;
-    showToast("已保留修改（仅作用于当前导出页，原画布未改动）");
+    persistExportLocalOverridesToDraft();
+    save({ nonContent: true });
+    showToast("已保存在当前文稿导出页（下次打开导出页继续保留，原画布未改动）");
     onDone?.();
   });
   localBtn.dataset.exportSaveChoice = "local";
@@ -4345,8 +4608,10 @@ function openExportSaveDialog(options = {}) {
   if (leaving) {
     const discardBtn = button("放弃修改并返回", () => {
       $("dialog").close();
+      clearExportLocalOverridesOnDraft();
       exportState.dirtyText = false;
       exportState.savedLocalOnly = false;
+      save({ nonContent: true });
       onDone?.();
     }, "danger");
     discardBtn.dataset.exportSaveChoice = "discard";
@@ -4783,6 +5048,7 @@ function confirmExportAiReview() {
     }
   }
   // Apply paragraph updates in reverse paraIdx order so multiline splits never shift indices
+  if (paraReplacements.length) pushExportUndoSnapshot();
   paraReplacements.sort((a, b) => (b.itemIdx - a.itemIdx) || (b.paraIdx - a.paraIdx));
   for (const rep of paraReplacements) {
     const item = exportState.items[rep.itemIdx];
@@ -5419,7 +5685,7 @@ function renderExportSheet(preserveSelection = false) {
         charCount += String(item.text || "").replace(/\s+/g, "").length;
         const art = make("article");
         art.dataset.exportItem = String(itemIdx);
-        if (exportState.showTitles && item.title) {
+        if (exportState.showTitles && item.title && !item.isTitleOnly) {
           const h3 = make("h3", item.hasInk ? "" : "export-editable-title", item.title);
           if (!item.hasInk) {
             h3.dataset.exportTitle = String(itemIdx);
@@ -5494,8 +5760,14 @@ function renderExportSheet(preserveSelection = false) {
                 p.append(make("mark", "export-ai-pending-sel", para.text.slice(s.from, s.to)));
                 if (s.to < para.text.length) p.append(document.createTextNode(para.text.slice(s.to)));
               } else {
-                if (para.html) p.innerHTML = para.html;
-                else p.textContent = para.text;
+                const cleanHtml = para.html ? sanitizeExportParaHtml(para.html, para.text) : null;
+                if (cleanHtml) {
+                  para.html = cleanHtml;
+                  p.innerHTML = cleanHtml;
+                } else {
+                  if (para.html) para.html = null;
+                  p.textContent = para.text;
+                }
                 if (regex) highlightTextNodesInElement(p, regex, counterRef);
               }
             }
@@ -5535,7 +5807,7 @@ function replaceInExportParagraph(para, query, replacement, replaceAll, stateRef
     para.text = parts.join(replacement);
     if (para.html) {
       const tmp = make("p");
-      tmp.innerHTML = para.html;
+      tmp.innerHTML = sanitizeExportParaHtml(para.html) || "";
       const walker = document.createTreeWalker(tmp, NodeFilter.SHOW_TEXT);
       let tn;
       while ((tn = walker.nextNode())) {
@@ -5549,8 +5821,27 @@ function replaceInExportParagraph(para, query, replacement, replaceAll, stateRef
       const idx = para.text.indexOf(query, pos);
       if (idx < 0) break;
       if (stateRef.seen === exportState.matchIndex) {
+        const oldHtml = para.html;
         para.text = para.text.slice(0, idx) + replacement + para.text.slice(idx + query.length);
-        para.html = null;
+        if (oldHtml) {
+          const tmp = make("div");
+          tmp.innerHTML = sanitizeExportParaHtml(oldHtml) || "";
+          const walker = document.createTreeWalker(tmp, NodeFilter.SHOW_TEXT);
+          let tn, seenChars = 0, patched = false;
+          while ((tn = walker.nextNode())) {
+            const len = tn.nodeValue.length;
+            if (!patched && idx >= seenChars && idx + query.length <= seenChars + len && tn.nodeValue.slice(idx - seenChars, idx - seenChars + query.length) === query) {
+              const rel = idx - seenChars;
+              tn.nodeValue = tn.nodeValue.slice(0, rel) + replacement + tn.nodeValue.slice(rel + query.length);
+              patched = true;
+              break;
+            }
+            seenChars += len;
+          }
+          para.html = patched && tmp.textContent === para.text ? tmp.innerHTML : null;
+        } else {
+          para.html = null;
+        }
         count = 1;
         break;
       }
@@ -5565,9 +5856,12 @@ function exportReplace(all = false) {
   if (!query) { showToast("请先输入要查找的内容"); return; }
   const replacement = $("export-replace-input").value;
   let replaced = 0;
+  let pushedUndo = false;
   const stateRef = { seen: 0 };
-  for (const item of exportState.items) {
-    if (item.hasInk || !item.text || !item.text.includes(query)) continue;
+  const visibleEntries = getExportChapterGroups(exportState.chapterScope).flatMap(g => g.entries);
+  for (const { item } of visibleEntries) {
+    if (!item || item.hasInk || !item.text || !item.text.includes(query)) continue;
+    if (!pushedUndo) { pushExportUndoSnapshot(); pushedUndo = true; }
     const paras = ensureItemParagraphs(item);
     let itemChanged = false;
     for (const para of paras) {
@@ -5651,6 +5945,16 @@ $("preview").addEventListener("click", previewDraft);
 $("dialog-close").addEventListener("click", () => $("dialog").close());
 $("dialog").addEventListener("click", event => {
   if (event.target === $("dialog")) {
+    const winCtrls = document.querySelector(".desktop-window-controls");
+    if (winCtrls && winCtrls.offsetParent !== null) {
+      for (const btn of winCtrls.querySelectorAll("button")) {
+        const br = btn.getBoundingClientRect();
+        if (event.clientX >= br.left && event.clientX <= br.right && event.clientY >= br.top && event.clientY <= br.bottom) {
+          btn.click();
+          return;
+        }
+      }
+    }
     const r = $("dialog").getBoundingClientRect();
     if (event.clientX < r.left || event.clientX > r.right || event.clientY < r.top || event.clientY > r.bottom) $("dialog").close();
   }
@@ -5889,6 +6193,8 @@ $("export-save-edits")?.addEventListener("click", () => openExportSaveDialog());
     if (sel && !sel.isCollapsed && moved > 2) return;
     deactivateAllEditables(target);
     if (target.getAttribute("contenteditable") !== "true") {
+      pushExportUndoSnapshot();
+      exportTypingUndoArmed = false;
       target.contentEditable = "true";
       target.focus({ preventScroll: true });
       placeCaretAtPoint(target, event.clientX, event.clientY);
@@ -5898,6 +6204,7 @@ $("export-save-edits")?.addEventListener("click", () => openExportSaveDialog());
     const target = event.target?.closest?.(editableSelector);
     if (target && target.getAttribute("contenteditable") === "true") {
       deactivateEditable(target);
+      exportTypingUndoArmed = true;
     }
   });
   const caretOffsetIn = pEl => {
@@ -5947,6 +6254,7 @@ $("export-save-edits")?.addEventListener("click", () => openExportSaveDialog());
     const item = exportState.items[itemIdx];
     if (!item || item.hasInk) return;
     syncExportParagraphFromDom(target);
+    pushExportUndoSnapshot();
     const paras = ensureItemParagraphs(item);
     const para = paras[paraIdx];
     const offset = caretOffsetIn(target);
@@ -5986,13 +6294,18 @@ $("export-save-edits")?.addEventListener("click", () => openExportSaveDialog());
     if (event.key === "Enter" && !event.shiftKey) {
       event.preventDefault();
       syncExportParagraphFromDom(pEl);
+      pushExportUndoSnapshot();
       const paras = ensureItemParagraphs(item);
       const para = paras[paraIdx];
       const offset = caretOffsetIn(pEl);
       const before = para.text.slice(0, offset);
       const after = para.text.slice(offset);
       para.text = before;
-      para.html = null;
+      if (!after && para.html) {
+        para.html = sanitizeExportParaHtml(para.html, before);
+      } else {
+        para.html = null;
+      }
       paras.splice(paraIdx + 1, 0, { text: after, noIndent: false, html: null, style: structuredClone(para.style || {}) });
       item.text = paras.map(p => p.text).join("\n");
       exportState.dirtyText = true;
@@ -6007,6 +6320,7 @@ $("export-save-edits")?.addEventListener("click", () => openExportSaveDialog());
       if (sel && sel.isCollapsed && paraIdx > 0 && caretOffsetIn(pEl) === 0) {
         event.preventDefault();
         syncExportParagraphFromDom(pEl);
+        pushExportUndoSnapshot();
         const paras = ensureItemParagraphs(item);
         const prev = paras[paraIdx - 1];
         const cur = paras[paraIdx];
@@ -6048,6 +6362,13 @@ $("export-toc-toggle")?.addEventListener("click", () => {
   exportState.tocOpen = !exportState.tocOpen;
   syncExportControls();
   renderExportToc();
+});
+$("export-canvas-wrap")?.addEventListener("pointerdown", () => {
+  if (window.innerWidth <= 640 && exportState.tocOpen) {
+    exportState.tocOpen = false;
+    syncExportControls();
+    renderExportToc();
+  }
 });
 $("export-pagebreak-toggle")?.addEventListener("click", () => {
   exportState.chapterPageBreak = !exportState.chapterPageBreak;
@@ -6255,14 +6576,17 @@ $("export-replace-one")?.addEventListener("click", () => exportReplace(false));
 $("export-replace-all")?.addEventListener("click", () => exportReplace(true));
 $("export-reset-text")?.addEventListener("click", () => {
   if (guardPendingExportAiReview()) return;
+  pushExportUndoSnapshot();
   for (const item of exportState.items) {
     item.text = item.originalText;
     item.title = item.originalTitle ?? item.title;
     if (!item.hasInk) item.paragraphs = buildExportParagraphs(item.originalText);
   }
+  clearExportLocalOverridesOnDraft();
   exportState.dirtyText = false;
   exportState.savedLocalOnly = false;
   savedExportSelection = null;
+  save({ nonContent: true });
   syncExportControls();
   renderExportSheet();
   showToast("已还原为当前画布原文");
@@ -6270,12 +6594,13 @@ $("export-reset-text")?.addEventListener("click", () => {
 $("export-copy")?.addEventListener("click", () => {
   closeExportPopovers();
   if (guardPendingExportAiReview()) return;
+  const isSingle = exportState.chapterScope !== "all";
   const { plainText } = exportPlainAndMarkdown();
   const label = $("export-copy").querySelector("span:last-child");
   copyPlainText(plainText).then(() => {
     if (label) label.textContent = "已复制";
-    showToast("已复制全文到剪贴板");
-    setTimeout(() => { if (label?.isConnected) label.textContent = "复制全文"; }, 1800);
+    showToast(isSingle ? `已复制本${exportState.chapterUnit || "章"}到剪贴板` : "已复制全文到剪贴板");
+    setTimeout(() => { if (label?.isConnected) syncExportControls(); }, 1800);
   });
 });
 $("export-doc-trigger")?.addEventListener("click", event => {
@@ -6337,6 +6662,17 @@ document.addEventListener("keydown", event => {
   if ($("export-page").hidden) return;
   if ($("dialog").open) return;
   if ((event.ctrlKey || event.metaKey) && !event.altKey) {
+    const lowKey = event.key.toLowerCase();
+    if (lowKey === "z") {
+      event.preventDefault();
+      undoExportEdit(Boolean(event.shiftKey));
+      return;
+    }
+    if (lowKey === "y") {
+      event.preventDefault();
+      undoExportEdit(true);
+      return;
+    }
     if (event.key === "=" || event.key === "+") {
       event.preventDefault();
       stepExportViewZoom(1, { showHud: true, autoHide: true });
@@ -6567,8 +6903,19 @@ function initHomeFloatingScrollbar() {
   }
 }
 
+const __webGateRequiresLockNow = (() => {
+  try {
+    const forceTest = new URLSearchParams(location.search).get("locktest") === "1";
+    if (window.ShiyeDesktop || (location.protocol !== "https:" && !forceTest)) return false;
+    if (!forceTest && localStorage.getItem("shiyebiji.webAccessUnlocked.v1") === "3664abd62335ab35c05b4964e0dc7c51e693c2ea3b51bdae88d902953c542e33") return false;
+    return true;
+  } catch {
+    return false;
+  }
+})();
+
 initHomeFloatingScrollbar();
-renderHome();
+if (!__webGateRequiresLockNow) renderHome();
 playSplash();
 
 function refreshHydratedMediaUI() {
@@ -6584,9 +6931,10 @@ function refreshHydratedMediaUI() {
   if (active && !$("editor").hidden) {
     for (const note of active.notes || []) {
       if (!note.image || window.MediaStore.isRef(note.image)) continue;
+      const safeSrc = window.MediaStore.renderableSrc(note.image);
       const article = $("notes")?.querySelector(`[data-note="${note.id}"]`);
       const img = article?.querySelector(".paper-note-image");
-      if (img && img.src !== note.image) img.src = note.image;
+      if (img && img.src !== safeSrc) img.src = safeSrc;
     }
     if (typeof renderAssetDock === "function") renderAssetDock();
   }
@@ -6598,11 +6946,13 @@ if (window.MediaStore?.setHooks) {
     onReady: () => {
       // Once IndexedDB is confirmed ready, ensure any raw images saved before openDb completed are migrated & slimmed
       const hasRaw = (state.boards || []).some(b => (b.notes || []).some(n => window.MediaStore.isDataImage(n?.image)))
+        || (state.trash || []).some(b => (b.notes || []).some(n => window.MediaStore.isDataImage(n?.image)))
         || (state.assets || []).some(a => window.MediaStore.isDataImage(a?.image));
       if (hasRaw) save({ deferred: true, delay: 250 });
     },
     onFailed: () => {
       const hasImages = (state.boards || []).some(b => (b.notes || []).some(n => !!n?.image))
+        || (state.trash || []).some(b => (b.notes || []).some(n => !!n?.image))
         || (state.assets || []).some(a => !!a?.image);
       if (hasImages) showToast("当前浏览器限制了离线大容量图片库，建议改用 Chrome / Edge 打开，或随时导出 JSON 备份。", "error");
     }
@@ -6734,6 +7084,27 @@ function formatDesktopTime(ts) {
 
 let shellUpdateStateCache = null;
 let activePrefsDesktopRefresh = null;
+
+function compareSemverClient(a, b) {
+  const pa = String(a || "0.0.0").replace(/^v/i, "").split("-")[0].split(".").map(n => Number(n) || 0);
+  const pb = String(b || "0.0.0").replace(/^v/i, "").split("-")[0].split(".").map(n => Number(n) || 0);
+  for (let i = 0; i < 3; i++) {
+    if ((pa[i] || 0) !== (pb[i] || 0)) return (pa[i] || 0) > (pb[i] || 0) ? 1 : -1;
+  }
+  return 0;
+}
+
+function normalizeShellUpdateForPlatform(shellUp, currentShellVer) {
+  if (!shellUp || !shellUp.version) return null;
+  const plat = window.ShiyeDesktop?.platform || "";
+  const curVer = currentShellVer || desktopInfoCache?.shellVersion || "1.0.0";
+  let effectiveVer = String(shellUp.version).replace(/^v/i, "");
+  if (plat === "darwin" && effectiveVer === "1.13.1") {
+    effectiveVer = "1.12.1";
+  }
+  if (compareSemverClient(curVer, effectiveVer) >= 0) return null;
+  return effectiveVer === shellUp.version ? shellUp : { ...shellUp, version: effectiveVer };
+}
 
 function formatBytesMB(bytes) {
   const n = Number(bytes) || 0;
@@ -7045,7 +7416,7 @@ async function renderDesktopSettingsCardsInto(container, onRefresh, group = "all
     make("h3", "", "版本与无缝热更新"),
     make("span", "desktop-status-pill is-on", `${verLabel}${info.activeSource === "hot" ? " · 已热更新" : ""}`)
   );
-  const shellUp = info.shellUpdate;
+  const shellUp = normalizeShellUpdateForPlatform(info.shellUpdate, info.shellVersion);
   const st = shellUpdateStateCache && shellUp?.version && (!shellUpdateStateCache.version || shellUpdateStateCache.version === shellUp.version)
     ? shellUpdateStateCache
     : null;
@@ -7115,20 +7486,24 @@ async function renderDesktopSettingsCardsInto(container, onRefresh, group = "all
         showToast(`新版本 v${res.version} 已就绪，可立即生效`);
         onRefresh?.();
       } else if (res?.status === "shell-outdated" || res?.status === "shell-upgrade") {
-        desktopInfoCache = {
-          ...(desktopInfoCache || {}),
-          shellUpdate: {
-            version: res.version,
-            url: res.url,
-            notes: res.notes,
-            mandatory: res.status === "shell-outdated",
-            targetLabel: res.targetLabel,
-            canAutoInstall: res.canAutoInstall,
-          },
-        };
-        showDesktopUpdateBanner(res);
-        showToast(`检测到新版桌面客户端 v${res.version}，点击即可后台下载并覆盖安装`);
-        onRefresh?.();
+        const normShell = normalizeShellUpdateForPlatform({
+          version: res.version,
+          url: res.url,
+          notes: res.notes,
+          mandatory: res.status === "shell-outdated",
+          targetLabel: res.targetLabel,
+          canAutoInstall: res.canAutoInstall,
+        }, info.shellVersion);
+        if (normShell) {
+          desktopInfoCache = { ...(desktopInfoCache || {}), shellUpdate: normShell };
+          showDesktopUpdateBanner({ ...res, version: normShell.version });
+          showToast(`检测到新版桌面客户端 v${normShell.version}，点击即可后台下载并覆盖安装`);
+          onRefresh?.();
+        } else {
+          desktopInfoCache = { ...(desktopInfoCache || {}), shellUpdate: null };
+          refreshDesktopSidebarBadge();
+          showToast(`当前已是最新版本（v${res.currentVersion || info.webVersion}）`);
+        }
       } else if (res?.status === "up-to-date") {
         showToast(`当前已是最新版本（v${res.currentVersion || info.webVersion}）`);
       } else {
@@ -7250,6 +7625,27 @@ function initDesktopFeatures() {
   api.onBeforeClose?.(async () => {
     try { finishInlinePaper(true, false); } catch {}
     try { finishTextEditing(); } catch {}
+    if (!$("export-page")?.hidden && exportAiReview) {
+      api.notifyCloseCancel?.();
+      guardPendingExportAiReview();
+      return;
+    }
+    if (!$("export-page")?.hidden && exportState?.dirtyText && !exportState?.savedLocalOnly && getModifiedExportItems().length > 0) {
+      api.notifyCloseCancel?.();
+      openExportSaveDialog({
+        leaving: true,
+        onDone: async () => {
+          if (typeof hasUnsavedFormalChanges === "function" && hasUnsavedFormalChanges()) {
+            confirmUnsavedBeforeLeave("close", async () => {
+              try { await flushAllBeforeExit(false); } finally { api.notifyCloseReady?.(); }
+            });
+          } else {
+            try { await flushAllBeforeExit(false); } finally { api.notifyCloseReady?.(); }
+          }
+        },
+      });
+      return;
+    }
     if (typeof hasUnsavedFormalChanges === "function" && hasUnsavedFormalChanges()) {
       api.notifyCloseCancel?.();
       confirmUnsavedBeforeLeave("close", async () => {
@@ -7266,6 +7662,9 @@ function initDesktopFeatures() {
     if (action === "save") {
       if (active && !$("editor").hidden && typeof formalSaveBoard === "function") {
         formalSaveBoard(active);
+      } else if (active && !$("export-page").hidden) {
+        closeExportPopovers();
+        if (!guardPendingExportAiReview()) openExportSaveDialog();
       }
       return;
     }
@@ -7318,6 +7717,9 @@ function initDesktopFeatures() {
     prefsBtn.append(dot);
   }
   api.getInfo?.().then(info => {
+    if (info?.shellUpdate) {
+      info = { ...info, shellUpdate: normalizeShellUpdateForPlatform(info.shellUpdate, info.shellVersion) };
+    }
     desktopInfoCache = info;
     if (info?.shellUpdaterState) shellUpdateStateCache = info.shellUpdaterState;
     refreshDesktopSidebarBadge();
@@ -7333,19 +7735,17 @@ function initDesktopFeatures() {
       desktopInfoCache = { ...(desktopInfoCache || {}), pendingUpdate: info };
       showDesktopUpdateBanner(info);
     } else if (info?.status === "shell-outdated" || info?.status === "shell-upgrade") {
-      desktopInfoCache = {
-        ...(desktopInfoCache || {}),
-        shellUpdate: {
-          version: info.version,
-          url: info.url,
-          notes: info.notes,
-          mandatory: info.status === "shell-outdated",
-          targetLabel: info.targetLabel,
-          canAutoInstall: info.canAutoInstall,
-        },
-      };
+      const normShell = normalizeShellUpdateForPlatform({
+        version: info.version,
+        url: info.url,
+        notes: info.notes,
+        mandatory: info.status === "shell-outdated",
+        targetLabel: info.targetLabel,
+        canAutoInstall: info.canAutoInstall,
+      }, desktopInfoCache?.shellVersion);
+      desktopInfoCache = { ...(desktopInfoCache || {}), shellUpdate: normShell };
       refreshDesktopSidebarBadge();
-      showDesktopUpdateBanner(info);
+      if (normShell) showDesktopUpdateBanner({ ...info, version: normShell.version });
     }
   });
   api.onShellUpdateState?.(nextState => {
@@ -8198,8 +8598,10 @@ function openPreferencesDialog(initialTab = "appearance") {
       keyInp.autocomplete = "off";
       keyInp.spellcheck = false;
       keyInp.style.flex = "1";
-      keyInp.placeholder = "粘贴 DeepSeek API Key（sk-...）";
-      keyInp.value = st.userKey || "";
+      keyInp.placeholder = st.hasUserKey
+        ? `已保存密钥（${st.userKeyMasked || "sk-••••"} · 留空保持不变，粘贴新 Key 覆盖）`
+        : "粘贴 DeepSeek API Key（sk-...）";
+      keyInp.value = "";
       const eyeBtn = button("显示", () => {
         const show = keyInp.type === "password";
         keyInp.type = show ? "text" : "password";
@@ -8215,6 +8617,10 @@ function openPreferencesDialog(initialTab = "appearance") {
       const keyBtns = make("div", "agent-settings-actions");
       const saveKeyBtn = button("保存密钥", () => {
         const k = keyInp.value.trim();
+        if (!k && st.hasUserKey) {
+          showToast("当前本机密钥保持不变");
+          return;
+        }
         api?.saveApiConfig?.({ userKey: k });
         if (k) api?.refreshRemoteModels?.({ apiKey: k }).catch(() => {});
         renderTab();
@@ -8226,7 +8632,8 @@ function openPreferencesDialog(initialTab = "appearance") {
         testMsg.className = "agent-settings-test";
         testMsg.textContent = "正在连接 DeepSeek 测试…";
         try {
-          const res = await api.testConnection({ apiKey: keyInp.value.trim() });
+          const typed = keyInp.value.trim();
+          const res = await api.testConnection({ apiKey: typed || undefined });
           testMsg.className = "agent-settings-test is-ok";
           testMsg.textContent = `连接成功（${res.ms}ms · ${res.usedModel} · 推理 ${res.effort.toUpperCase()}）：${res.reply}`;
         } catch (err) {
@@ -8237,11 +8644,11 @@ function openPreferencesDialog(initialTab = "appearance") {
         }
       });
       const refreshModelsBtn = button("刷新官方模型列表", async () => {
-        const k = keyInp.value.trim() || st.userKey;
-        if (!k) { showToast("请先粘贴并保存 DeepSeek Key"); return; }
+        const k = keyInp.value.trim();
+        if (!k && !st.hasUserKey) { showToast("请先粘贴并保存 DeepSeek Key"); return; }
         refreshModelsBtn.disabled = true;
         try {
-          const ids = await api.refreshRemoteModels({ apiKey: k });
+          const ids = await api.refreshRemoteModels({ apiKey: k || undefined });
           renderTab();
           showToast(ids.length ? `已同步 ${ids.length} 个官方可用模型` : "当前已是最新模型列表");
         } catch {
@@ -8646,20 +9053,32 @@ const BoardAutoBackup = (() => {
       return { ok: true, skipped: true };
     }
     const stats = countBoardStats(board);
-    const boardJson = buildBoardBackupJson(board);
     const dApi = desktopApi();
     if (dApi?.save) {
+      let deskCopy = board;
+      if (window.MediaStore?.hydrateState) {
+        deskCopy = structuredClone(board);
+        try { await window.MediaStore.hydrateState({ boards: [deskCopy], assets: [] }); } catch {}
+      }
+      const hydratedJson = JSON.stringify({
+        app: "paper-workspace",
+        kind: "single-board",
+        version: 1,
+        savedAt: Date.now(),
+        board: deskCopy,
+      });
       const res = await dApi.save({
         boardId: board.id,
         title: board.title || "未命名画布",
         noteCount: stats.noteCount,
         charCount: stats.charCount,
         reason,
-        boardJson,
+        boardJson: hydratedJson,
       });
       if (res?.ok) lastSavedSig.set(board.id, sig);
       return res;
     }
+    const boardJson = buildBoardBackupJson(board);
     const now = Date.now();
     const fileName = `auto-${now}.json`;
     const entry = {
@@ -8749,16 +9168,26 @@ async function formalSaveBoard(targetBoard = active, { triggerSync = true, silen
   if (formalSaveInFlight) return { ok: true, busy: true };
   formalSaveInFlight = true;
   try {
-    // Flush any live inline text edits cleanly without disrupting focus if user is still typing
-    const inlineStage = document.querySelector(".paper-unpacked-editor");
-    if (inlineStage && active && board.id === active.id) {
-      const noteId = inlineStage.dataset.note;
-      const noteObj = active.notes?.find(n => n.id === noteId);
-      if (noteObj) {
-        const titleField = inlineStage.querySelector(".inline-title");
-        const bodyField = inlineStage.querySelector(".inline-body");
-        if (titleField) noteObj.title = titleField.value;
-        if (bodyField) noteObj.text = bodyField.value;
+    // Flush any live inline text/ink edits cleanly without disrupting focus if user is still typing
+    if (typeof inlineEdit !== "undefined" && inlineEdit?.flush && active && board.id === active.id) {
+      inlineEdit.flush();
+    } else {
+      const inlineStage = document.querySelector(".paper-unpacked-editor");
+      if (inlineStage && active && board.id === active.id) {
+        const noteId = inlineStage.dataset.note;
+        const noteObj = active.notes?.find(n => n.id === noteId);
+        if (noteObj) {
+          const titleField = inlineStage.querySelector(".inline-title");
+          const bodyField = inlineStage.querySelector(".inline-body, textarea");
+          if (titleField) noteObj.paperTitle = titleField.value.trim();
+          if (bodyField && (!noteObj.contents || !noteObj.contents.some(c => c.kind === "ink"))) {
+            const firstText = noteObj.contents?.find(c => c.kind === "text");
+            noteObj.text = bodyField.value;
+            noteObj.body = bodyField.value;
+            if (firstText) firstText.text = bodyField.value;
+            if (typeof normalizePaperNote === "function") normalizePaperNote(noteObj);
+          }
+        }
       }
     }
 
@@ -8922,13 +9351,22 @@ async function openBoardAutoBackupDialog(board) {
           state.boards[idx] = restored;
           if (active?.id === prev.id) {
             active = restored;
-            $("board-title").textContent = active.title;
-            $("paper").value = active.paper;
-            renderEditor();
+            if (typeof resetCanvasSession === "function") resetCanvasSession();
+            if (!$("editor").hidden) {
+              $("board-title").textContent = active.title;
+              $("paper").value = active.paper;
+              renderEditor();
+            } else if (!$("export-page").hidden) {
+              prepareExportPageDom();
+            }
           }
           boardDirtyFormal.add(restored.id);
           save({ nonContent: true });
           renderHome();
+          window.MediaStore?.hydrateState?.({ boards: [restored], assets: [] }, () => {
+            refreshHydratedMediaUI();
+            if (!$("home").hidden) renderHome();
+          });
           updateSaveStatusUI();
           $("dialog").close();
           showToast(`已恢复到 ${formatBackupClock(item.savedAt)} 的自动备份（原状态已存为恢复前保底）`);
@@ -8963,6 +9401,10 @@ async function openBoardAutoBackupDialog(board) {
         state.boards.unshift(clone);
         save({ nonContent: true });
         renderHome();
+        window.MediaStore?.hydrateState?.({ boards: [clone], assets: [] }, () => {
+          refreshHydratedMediaUI();
+          if (!$("home").hidden) renderHome();
+        });
         $("dialog").close();
         showToast(`已将自动备份另存为新画布「${clone.title}」`);
       });
@@ -9026,9 +9468,20 @@ function computeCanvasExportBounds(board = active, scope = "all") {
   }
   for (const it of items) includeBox(it.x || 0, it.y || 0, it.w || 160, it.h || 40);
   for (const g of groups) includeBox(g.x || 0, g.y || 0, g.w || 280, g.h || 200);
-  for (const b of braces) {
-    if (Number.isFinite(b.x1) && Number.isFinite(b.y1) && Number.isFinite(b.x2) && Number.isFinite(b.y2)) {
-      includeBox(Math.min(b.x1, b.x2) - 40, Math.min(b.y1, b.y2) - 40, Math.abs(b.x2 - b.x1) + 80, Math.abs(b.y2 - b.y1) + 80);
+  if (board === active && window.PaperBraces?.bounds) {
+    for (const bb of window.PaperBraces.bounds() || []) {
+      includeBox(bb.x, bb.y, bb.w, bb.h);
+    }
+  } else {
+    for (const b of braces) {
+      if (Number.isFinite(b.x) && Number.isFinite(b.y)) {
+        const span = Math.max(40, Number(b.span) || 160);
+        const depth = Math.max(18, Number(b.depth) || 28);
+        const gPad = Math.max(40, Math.abs(Number(b.guideStart) || 0), Math.abs(Number(b.guideEnd) || 0));
+        includeBox(b.x - depth - gPad - 40, b.y - span - gPad - 40, (depth + gPad + 40) * 2, (span + gPad + 40) * 2);
+      } else if (Number.isFinite(b.x1) && Number.isFinite(b.y1) && Number.isFinite(b.x2) && Number.isFinite(b.y2)) {
+        includeBox(Math.min(b.x1, b.x2) - 40, Math.min(b.y1, b.y2) - 40, Math.abs(b.x2 - b.x1) + 80, Math.abs(b.y2 - b.y1) + 80);
+      }
     }
   }
   if (!Number.isFinite(minX)) return null;
@@ -9051,7 +9504,7 @@ function resolveCanvasPngDimensions(bounds, requestedScale = 2) {
     maxDim / bounds.worldH,
     Math.sqrt(maxPixels / (bounds.worldW * bounds.worldH))
   );
-  const clamped = Math.max(0.5, Math.min(Number(requestedScale) || 2, maxSafeScale));
+  const clamped = Math.min(maxSafeScale, Math.max(0.5, Number(requestedScale) || 2));
   return {
     scale: clamped,
     capped: clamped + 0.02 < (Number(requestedScale) || 2),
@@ -9127,7 +9580,7 @@ function exportCanvasAsPng(board = active, options = {}) {
     if (!svg) return;
     for (const p of svg.querySelectorAll("path")) {
       const d = p.getAttribute("d");
-      if (!d || p.classList.contains("paper-link-hit") || p.classList.contains("paper-brace-hit")) continue;
+      if (!d || d.includes("NaN") || p.classList.contains("paper-link-hit") || p.classList.contains("paper-brace-hit")) continue;
       const st = getComputedStyle(p);
       if (st.display === "none" || st.visibility === "hidden" || Number(st.opacity) === 0) continue;
       const path2d = new Path2D(d);
@@ -9151,6 +9604,10 @@ function exportCanvasAsPng(board = active, options = {}) {
       ctx.restore();
     }
   };
+  const temporarilyUnculled = scope === "all" && board === active && Boolean(window.PaperLinks?.render);
+  if (temporarilyUnculled) {
+    try { window.PaperLinks.render({ disableCull: true }); } catch {}
+  }
   drawSvgPaths("#paper-links-layer");
   drawSvgPaths("#paper-braces-layer");
 
@@ -9181,6 +9638,18 @@ function exportCanvasAsPng(board = active, options = {}) {
       ctx.restore();
     }
   }
+  if (temporarilyUnculled) {
+    try { window.PaperLinks.render(); } catch {}
+  }
+
+  const resolveInkPathStr = inkObj => {
+    if (typeof inkObj?.path === "string" && inkObj.path) return inkObj.path;
+    if (Array.isArray(inkObj?.points) && inkObj.points.length) {
+      if (typeof inkPathData === "function") return inkPathData(inkObj.points);
+      return inkObj.points.map((pt, idx) => `${idx ? "L" : "M"}${pt.x},${pt.y}`).join(" ");
+    }
+    return "";
+  };
 
   // Helper: draw wrapped text inside a world rect
   const drawWrappedText = (text, x, y, maxW, styleObj, lineHMult = 1.8) => {
@@ -9214,14 +9683,15 @@ function exportCanvasAsPng(board = active, options = {}) {
 
   // 4. Loose canvas items (ink + text)
   for (const it of items) {
-    if (it.kind === "ink" && it.path) {
+    const looseInkD = it.kind === "ink" ? resolveInkPathStr(it) : "";
+    if (looseInkD) {
       ctx.save();
       ctx.translate(it.x || 0, it.y || 0);
       ctx.strokeStyle = it.color || "#2d3428";
       ctx.lineWidth = Number(it.width) || 2.4;
       ctx.lineCap = "round";
       ctx.lineJoin = "round";
-      ctx.stroke(new Path2D(it.path));
+      ctx.stroke(new Path2D(looseInkD));
       ctx.restore();
     } else if (it.kind === "text" && it.text) {
       drawWrappedText(it.text, it.x || 0, it.y || 0, it.w || 280, it);
@@ -9293,14 +9763,16 @@ function exportCanvasAsPng(board = active, options = {}) {
     for (const item of n.contents || []) {
       if (item.kind === "text" && item.text) {
         drawWrappedText(item.text, cOffX + (item.x || 0), cOffY + (item.y || 0), item.w || Math.max(80, nw - 40), item);
-      } else if (item.kind === "ink" && item.path) {
+      } else if (item.kind === "ink") {
+        const noteInkD = resolveInkPathStr(item);
+        if (!noteInkD) continue;
         ctx.save();
         ctx.translate(cOffX + (item.x || 0), cOffY + (item.y || 0));
         ctx.strokeStyle = item.color || "#2d3428";
         ctx.lineWidth = Number(item.width) || 2.4;
         ctx.lineCap = "round";
         ctx.lineJoin = "round";
-        ctx.stroke(new Path2D(item.path));
+        ctx.stroke(new Path2D(noteInkD));
         ctx.restore();
       }
     }
@@ -9713,6 +10185,9 @@ function initCanvasSearchAndHelpers() {
           event.stopPropagation();
           if (active && !$("editor").hidden) {
             formalSaveBoard(active);
+          } else if (active && !$("export-page").hidden) {
+            closeExportPopovers();
+            if (!guardPendingExportAiReview()) openExportSaveDialog();
           } else {
             commitSaveNow({ nonContent: true });
             showToast("当前数据已保存");
@@ -9877,18 +10352,33 @@ initCanvasSearchAndHelpers();
     boardLastContentSig.set(incoming.id, computeBoardContentSig(incoming));
     save({ nonContent: true });
     renderHome();
-    if (active && active.id === incoming.id && !$("editor").hidden) {
+    if (active && active.id === incoming.id) {
       active = state.boards.find(b => b.id === incoming.id) || active;
-      $("board-title").textContent = active.title;
-      $("paper").value = active.paper;
-      renderEditor();
-      updateSaveStatusUI("已拉取云端版");
+      if (typeof resetCanvasSession === "function") resetCanvasSession();
+      if (!$("editor").hidden) {
+        $("board-title").textContent = active.title;
+        $("paper").value = active.paper;
+        renderEditor();
+        updateSaveStatusUI("已拉取云端版");
+      } else if (!$("export-page").hidden) {
+        prepareExportPageDom();
+      }
     }
+    window.MediaStore?.hydrateState?.({ boards: [incoming], assets: [] }, () => {
+      refreshHydratedMediaUI();
+      if (!$("home").hidden) renderHome();
+    });
   }
 
   async function pullSingleBoard(boardId, localBackupBoard = null) {
     if (!isAvailable()) return false;
-    const res = await syncApi.pullBoard({ boardId, localBackupBoard });
+    let backupToPass = localBackupBoard;
+    const existingLocal = state.boards.find(b => b.id === boardId);
+    if (!backupToPass && existingLocal && boardDirtyFormal.has(boardId)) {
+      backupToPass = structuredClone(existingLocal);
+      await BoardAutoBackup.saveNow(existingLocal, "拉取云盘前本地保底", true).catch(() => {});
+    }
+    const res = await syncApi.pullBoard({ boardId, localBackupBoard: backupToPass });
     if (!res?.ok || !res.board) {
       showToast(`拉取失败：${res?.error || "请检查云盘目录"}`, "error");
       return false;
@@ -10384,6 +10874,7 @@ initCanvasSearchAndHelpers();
       if (digest === EXPECTED_HASH) {
         try { localStorage.setItem(GATE_STORAGE_KEY, EXPECTED_HASH); } catch {}
         gate.hidden = true;
+        if (__webGateRequiresLockNow) renderHome();
         return;
       }
     } catch {}

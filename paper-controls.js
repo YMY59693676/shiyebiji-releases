@@ -254,6 +254,7 @@
     if (event.key === "Escape" && !event.defaultPrevented && selected.size && !event.target?.closest?.("input,textarea")) clear();
   });
   let paperResize = null;
+  let paperResizeFrame = 0;
   function measureTightTextWidth(item, maxW) {
     const raw = String(item?.text || "");
     if (!raw.trim()) return Math.min(maxW, 120);
@@ -421,18 +422,11 @@
       }
     }
   }
-  document.addEventListener("pointermove", event => {
-    if (!paperResize || event.pointerId !== paperResize.id || !active) return;
-    const r = paperResize;
+  function applyPaperResizeStep(r, clientX, clientY) {
+    if (!r || !active) return;
     const scale = active.camera.scale || 1;
-    const dx = (event.clientX - r.startX) / scale;
-    const dy = (event.clientY - r.startY) / scale;
-    if (!r.moved && Math.hypot(event.clientX - r.startX, event.clientY - r.startY) < 3) return;
-    if (!r.moved) {
-      checkpoint();
-      r.moved = true;
-      r.article.classList.add("paper-resizing");
-    }
+    const dx = (clientX - r.startX) / scale;
+    const dy = (clientY - r.startY) / scale;
     const note = r.note;
     const isWest = r.dir.includes("w");
     const isNorth = r.dir.includes("n");
@@ -464,13 +458,38 @@
       bottomEdge: isNorth ? r.bottomEdge : null,
       fallbackH: r.origH,
     });
+  }
+  document.addEventListener("pointermove", event => {
+    if (!paperResize || event.pointerId !== paperResize.id || !active) return;
+    const r = paperResize;
+    r.lastX = event.clientX;
+    r.lastY = event.clientY;
+    if (!r.moved && Math.hypot(event.clientX - r.startX, event.clientY - r.startY) < 3) return;
+    if (!r.moved) {
+      checkpoint();
+      r.moved = true;
+      r.article.classList.add("paper-resizing");
+    }
+    if (paperResizeFrame) return;
+    paperResizeFrame = requestAnimationFrame(() => {
+      paperResizeFrame = 0;
+      if (!paperResize || paperResize !== r || !active) return;
+      applyPaperResizeStep(r, r.lastX, r.lastY);
+    });
   });
   const finishPaperResize = event => {
     if (!paperResize || event.pointerId !== paperResize.id) return;
     const r = paperResize;
     paperResize = null;
+    if (paperResizeFrame) {
+      cancelAnimationFrame(paperResizeFrame);
+      paperResizeFrame = 0;
+    }
     r.article.classList.remove("paper-resizing");
-    if (r.moved) {
+    if (r.moved && active) {
+      const finalX = Number.isFinite(event.clientX) ? event.clientX : (r.lastX ?? r.startX);
+      const finalY = Number.isFinite(event.clientY) ? event.clientY : (r.lastY ?? r.startY);
+      applyPaperResizeStep(r, finalX, finalY);
       const note = r.note;
       const isWest = r.dir.includes("w");
       const isNorth = r.dir.includes("n");
@@ -537,6 +556,7 @@
   let selectedBoard = null;
   let paletteGroupId = null;
   let editingTitleId = null;
+  let lastHeaderTap = { id: null, board: null, time: 0, x: 0, y: 0 };
   let dragState = null; // { kind: "move"|"resize", dir?, id, group, board, startWorld, orig, moveChildren, childGroups, childNotes, childBraces, childItems, moved }
 
   function sanitizeColor(value) {
@@ -610,7 +630,9 @@
       }
     }
     const childNotes = [];
+    const childNoteIds = new Set();
     for (const note of active?.notes || []) {
+      if (note.locked) continue;
       const el = nodeMap.get(note.id) || null;
       const w = el?.offsetWidth || note._renderedWidth || note.width || 240;
       const h = el?.offsetHeight || note._renderedHeight || (note.contentHeight || 120) + 36;
@@ -618,12 +640,25 @@
       const cy = (note.y || 0) + h / 2;
       if (pointInRect(cx, cy, group)) {
         childNotes.push({ note, el, origX: note.x || 0, origY: note.y || 0 });
+        childNoteIds.add(note.id);
       }
     }
     const childBraces = [];
     for (const brace of active?.braces || []) {
       if (pointInRect(brace.x || 0, brace.y || 0, group)) {
         childBraces.push({ brace, origX: brace.x || 0, origY: brace.y || 0 });
+        if (brace.targetNoteId && !childNoteIds.has(brace.targetNoteId)) {
+          const summaryNote = (active?.notes || []).find(n => n.id === brace.targetNoteId);
+          if (summaryNote && !summaryNote.locked) {
+            childNotes.push({
+              note: summaryNote,
+              el: nodeMap.get(summaryNote.id) || null,
+              origX: summaryNote.x || 0,
+              origY: summaryNote.y || 0,
+            });
+            childNoteIds.add(summaryNote.id);
+          }
+        }
       }
     }
     const childItems = [];
@@ -684,6 +719,8 @@
   }
   function startTitleEdit(id) {
     if (!active || !groupFor(id)) return;
+    if (editingTitleId === id && selectedBoard === active) return;
+    lastHeaderTap = { id: null, board: null, time: 0, x: 0, y: 0 };
     selectedId = id;
     selectedBoard = active;
     paletteGroupId = null;
@@ -755,7 +792,7 @@
     return group;
   }
   function beginHeaderDrag(event, group) {
-    if (event.button !== 0 || spaceHeld || !active) return;
+    if ((event.button !== 0 && event.pointerType !== "touch") || spaceHeld || !active) return;
     if (event.target.closest("button,input,.paper-group-palette")) return;
     event.preventDefault();
     event.stopPropagation();
@@ -777,7 +814,7 @@
     try { viewport.setPointerCapture(event.pointerId); } catch {}
   }
   function beginResizeDrag(event, group, dir) {
-    if (event.button !== 0 || spaceHeld || !active) return;
+    if ((event.button !== 0 && event.pointerType !== "touch") || spaceHeld || !active) return;
     event.preventDefault();
     event.stopPropagation();
     finishTextEditing();
@@ -1051,6 +1088,7 @@
     const st = dragState;
     dragState = null;
     if (aborted || st.board !== active) {
+      lastHeaderTap = { id: null, board: null, time: 0, x: 0, y: 0 };
       if (st.moved) {
         Object.assign(st.group, st.orig);
         if (st.kind === "move" && st.moveChildren) {
@@ -1071,9 +1109,28 @@
       return;
     }
     if (st.moved) {
+      lastHeaderTap = { id: null, board: null, time: 0, x: 0, y: 0 };
       persistGroups();
       queuePaperPaint({ cameraOnly: true });
       window.PaperLinks?.render();
+      render();
+      return;
+    }
+    if (st.kind === "move") {
+      const now = Date.now();
+      const cx = Number.isFinite(event.clientX) ? event.clientX : 0;
+      const cy = Number.isFinite(event.clientY) ? event.clientY : 0;
+      if (
+        lastHeaderTap.id === st.group.id &&
+        lastHeaderTap.board === active &&
+        (now - lastHeaderTap.time) < 360 &&
+        Math.hypot(cx - lastHeaderTap.x, cy - lastHeaderTap.y) < 32
+      ) {
+        lastHeaderTap = { id: null, board: null, time: 0, x: 0, y: 0 };
+        startTitleEdit(st.group.id);
+        return;
+      }
+      lastHeaderTap = { id: st.group.id, board: active, time: now, x: cx, y: cy };
     }
     render();
   }
