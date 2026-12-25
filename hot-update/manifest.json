@@ -1,11 +1,11 @@
 {
-  "version": "1.12.6",
+  "version": "1.13.0",
   "minShellVersion": "1.1.0",
   "recommendedShellVersion": "1.8.5",
   "releaseUrl": "https://github.com/YMY59693676/shiyebiji-releases/releases/latest",
-  "bundleFile": "web-bundle-1.12.6.json.gz",
-  "sha256": "9d79e97b67933250acc8ed7dd4f6c7c45af46850c3c66582cd80112998e22657",
-  "size": 1445049,
+  "bundleFile": "web-bundle-1.13.0.json.gz",
+  "sha256": "b62a8b11116f8bbf173683659185569452ab28ea0f9f5564db81a9d508116b7a",
+  "size": 1458399,
   "installers": {
     "mac-arm64": {
       "file": "ShiyeBiji-macOS-AppleSilicon-1.12.1.dmg",
@@ -28,6 +28,6 @@
       "sha256": "63f94730fc0d6b5dbb9b27e977262d11afc3b79ab069e66e20627c8ab4542118"
     }
   },
-  "notes": "v1.12.6：导出页支持跨行/跨段选字、Ctrl+滚轮缩放与最大3000px宽度、iPhone网页版密码锁与防闪退优化。",
-  "publishedAt": "2026-12-25T02:52:30.041Z"
+  "notes": "v1.13.0：新增 DeepSeek 模型与推理等级（None/Low/High/Max）双行选择器，写作助手与导出页独立记忆，偏好设置集中管理。",
+  "publishedAt": "2026-12-25T04:16:00.535Z"
 }
