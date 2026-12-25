@@ -1,11 +1,11 @@
 {
-  "version": "1.13.0",
+  "version": "1.13.1",
   "minShellVersion": "1.1.0",
-  "recommendedShellVersion": "1.8.5",
+  "recommendedShellVersion": "1.13.1",
   "releaseUrl": "https://github.com/YMY59693676/shiyebiji-releases/releases/latest",
-  "bundleFile": "web-bundle-1.13.0.json.gz",
-  "sha256": "b62a8b11116f8bbf173683659185569452ab28ea0f9f5564db81a9d508116b7a",
-  "size": 1458399,
+  "bundleFile": "web-bundle-1.13.1.json.gz",
+  "sha256": "983cccb7c46a9290d5b881f536ad0a2d4c908013fe9dc2b81f8aee0ffa8edbf3",
+  "size": 1475241,
   "installers": {
     "mac-arm64": {
       "file": "ShiyeBiji-macOS-AppleSilicon-1.12.1.dmg",
@@ -18,16 +18,16 @@
       "sha256": "a4138be02aa91e6de71bcbe55897f8259f19b09c55b9623819f174a77e354083"
     },
     "win-portable": {
-      "file": "ShiyeBiji-Windows-Portable-1.12.1.exe",
-      "size": 100915610,
-      "sha256": "64bbe16dd750af1e375f3c88f7cd5f37865b387f42e044f06f414604be674b7b"
+      "file": "ShiyeBiji-Windows-Portable-1.13.1.exe",
+      "size": 101206890,
+      "sha256": "5c4f99bbf7863ba45a39f909497190f1a2b3be6746d725ed84a100bd11f8c5a5"
     },
     "win-setup": {
-      "file": "ShiyeBiji-Windows-Setup-1.12.1.exe",
-      "size": 109011379,
-      "sha256": "63f94730fc0d6b5dbb9b27e977262d11afc3b79ab069e66e20627c8ab4542118"
+      "file": "ShiyeBiji-Windows-Setup-1.13.1.exe",
+      "size": 110121971,
+      "sha256": "9ffb82bb574bb5beeb419ae8bbe25acb38e523a20e13265d9d53fd5a8643df2d"
     }
   },
-  "notes": "v1.13.0：新增 DeepSeek 模型与推理等级（None/Low/High/Max）双行选择器，写作助手与导出页独立记忆，偏好设置集中管理。",
-  "publishedAt": "2026-12-25T04:16:00.535Z"
+  "notes": "v1.13.1 产品级全面加固更新：修复导出页与编辑态 Ctrl+S 保存防丢、整包导入重置、无边框窗口遮挡、iPhone 竖屏适配、导出页撤销与分章替换、画布高清导图笔迹、外部文本粘贴及桌面同步与热更自愈。",
+  "publishedAt": "2026-12-25T08:17:37.051Z"
 }

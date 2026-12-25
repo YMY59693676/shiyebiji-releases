@@ -1,0 +1,33 @@
+{
+  "version": "1.13.1",
+  "minShellVersion": "1.1.0",
+  "recommendedShellVersion": "1.13.1",
+  "releaseUrl": "https://github.com/YMY59693676/shiyebiji-releases/releases/latest",
+  "bundleFile": "web-bundle-1.13.1.json.gz",
+  "sha256": "983cccb7c46a9290d5b881f536ad0a2d4c908013fe9dc2b81f8aee0ffa8edbf3",
+  "size": 1475241,
+  "installers": {
+    "mac-arm64": {
+      "file": "ShiyeBiji-macOS-AppleSilicon-1.12.1.dmg",
+      "size": 126081888,
+      "sha256": "4754e67c9e75186ca95433693fac96eb9cfe90b8f0ddf233c31b9cba6808be3b"
+    },
+    "mac-x64": {
+      "file": "ShiyeBiji-macOS-Intel-1.12.1.dmg",
+      "size": 146308497,
+      "sha256": "a4138be02aa91e6de71bcbe55897f8259f19b09c55b9623819f174a77e354083"
+    },
+    "win-portable": {
+      "file": "ShiyeBiji-Windows-Portable-1.13.1.exe",
+      "size": 101206890,
+      "sha256": "5c4f99bbf7863ba45a39f909497190f1a2b3be6746d725ed84a100bd11f8c5a5"
+    },
+    "win-setup": {
+      "file": "ShiyeBiji-Windows-Setup-1.13.1.exe",
+      "size": 110121971,
+      "sha256": "9ffb82bb574bb5beeb419ae8bbe25acb38e523a20e13265d9d53fd5a8643df2d"
+    }
+  },
+  "notes": "v1.13.1 产品级全面加固更新：修复导出页与编辑态 Ctrl+S 保存防丢、整包导入重置、无边框窗口遮挡、iPhone 竖屏适配、导出页撤销与分章替换、画布高清导图笔迹、外部文本粘贴及桌面同步与热更自愈。",
+  "publishedAt": "2026-12-25T08:17:37.051Z"
+}
