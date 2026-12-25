@@ -1,11 +1,11 @@
 {
-  "version": "1.12.1",
+  "version": "1.12.6",
   "minShellVersion": "1.1.0",
   "recommendedShellVersion": "1.8.5",
   "releaseUrl": "https://github.com/YMY59693676/shiyebiji-releases/releases/latest",
-  "bundleFile": "web-bundle-1.12.1.json.gz",
-  "sha256": "cc93241277f6e9391b734297c12927e6f028575717444f3830cb8148421dde23",
-  "size": 1165926,
+  "bundleFile": "web-bundle-1.12.6.json.gz",
+  "sha256": "9d79e97b67933250acc8ed7dd4f6c7c45af46850c3c66582cd80112998e22657",
+  "size": 1445049,
   "installers": {
     "mac-arm64": {
       "file": "ShiyeBiji-macOS-AppleSilicon-1.12.1.dmg",
@@ -28,6 +28,6 @@
       "sha256": "63f94730fc0d6b5dbb9b27e977262d11afc3b79ab069e66e20627c8ab4542118"
     }
   },
-  "notes": "新版本已准备就绪，支持软件内后台下载客户端并一键覆盖安装。",
-  "publishedAt": "2026-12-24T07:30:36.430Z"
+  "notes": "v1.12.6：导出页支持跨行/跨段选字、Ctrl+滚轮缩放与最大3000px宽度、iPhone网页版密码锁与防闪退优化。",
+  "publishedAt": "2026-12-25T02:52:30.041Z"
 }
