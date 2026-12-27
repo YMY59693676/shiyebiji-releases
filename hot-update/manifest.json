@@ -1,11 +1,11 @@
 {
-  "version": "1.13.1",
+  "version": "1.13.2",
   "minShellVersion": "1.1.0",
-  "recommendedShellVersion": "1.13.1",
+  "recommendedShellVersion": "1.13.2",
   "releaseUrl": "https://github.com/YMY59693676/shiyebiji-releases/releases/latest",
-  "bundleFile": "web-bundle-1.13.1.json.gz",
-  "sha256": "983cccb7c46a9290d5b881f536ad0a2d4c908013fe9dc2b81f8aee0ffa8edbf3",
-  "size": 1475241,
+  "bundleFile": "web-bundle-1.13.2.json.gz",
+  "sha256": "862c7c63ed0543be06b2c3cf58b6ff51ef8c7083b7e9a3ba2e10ae37b841d19d",
+  "size": 1475965,
   "installers": {
     "mac-arm64": {
       "file": "ShiyeBiji-macOS-AppleSilicon-1.12.1.dmg",
@@ -18,16 +18,16 @@
       "sha256": "a4138be02aa91e6de71bcbe55897f8259f19b09c55b9623819f174a77e354083"
     },
     "win-portable": {
-      "file": "ShiyeBiji-Windows-Portable-1.13.1.exe",
-      "size": 101206890,
-      "sha256": "5c4f99bbf7863ba45a39f909497190f1a2b3be6746d725ed84a100bd11f8c5a5"
+      "file": "ShiyeBiji-Windows-Portable-1.13.2.exe",
+      "size": 101210973,
+      "sha256": "8b27ed0c3e3caab648930d46ccc06fb2e66541eada2be82c9f6e40f3c93d7a22"
     },
     "win-setup": {
-      "file": "ShiyeBiji-Windows-Setup-1.13.1.exe",
-      "size": 110121971,
-      "sha256": "9ffb82bb574bb5beeb419ae8bbe25acb38e523a20e13265d9d53fd5a8643df2d"
+      "file": "ShiyeBiji-Windows-Setup-1.13.2.exe",
+      "size": 110123049,
+      "sha256": "1dd4283f52e63fafa9c9de54abf2dd0bb0472da0c95bcf0c239649522784c463"
     }
   },
-  "notes": "v1.13.1 产品级全面加固更新：修复导出页与编辑态 Ctrl+S 保存防丢、整包导入重置、无边框窗口遮挡、iPhone 竖屏适配、导出页撤销与分章替换、画布高清导图笔迹、外部文本粘贴及桌面同步与热更自愈。",
-  "publishedAt": "2026-12-25T08:17:37.051Z"
+  "notes": "v1.13.2：修复 Windows 无边框最大化 8px 越界及截图工具选框偏移、恢复画布右上角与顶栏齐平、修复手机端首次进入停在开屏点阵背景的问题。",
+  "publishedAt": "2026-12-27T07:18:26.483Z"
 }
