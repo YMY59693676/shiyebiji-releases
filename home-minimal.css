@@ -2497,19 +2497,19 @@ html.is-desktop-frameless[data-platform="linux"] #export-page .export-top-bar,
 body.is-desktop:not(.is-mac):not(.platform-darwin) #export-page .export-top-bar { padding-right: 136px; }
 html.is-desktop-frameless[data-platform="win32"] #editor:not([hidden]) .editor-header .editor-actions,
 html.is-desktop-frameless[data-platform="linux"] #editor:not([hidden]) .editor-header .editor-actions,
-body.is-desktop:not(.is-mac):not(.platform-darwin) #editor:not([hidden]) .editor-header .editor-actions { right: 14px; top: 46px; }
+body.is-desktop:not(.is-mac):not(.platform-darwin) #editor:not([hidden]) .editor-header .editor-actions { right: 132px; top: 20px; }
 html.is-desktop-frameless[data-platform="win32"] #editor:not([hidden]).agent-open .editor-header .editor-actions,
 html.is-desktop-frameless[data-platform="linux"] #editor:not([hidden]).agent-open .editor-header .editor-actions,
-body.is-desktop:not(.is-mac):not(.platform-darwin) #editor:not([hidden]).agent-open .editor-header .editor-actions { right: calc(var(--agent-inset) + 14px); top: 46px; }
+body.is-desktop:not(.is-mac):not(.platform-darwin) #editor:not([hidden]).agent-open .editor-header .editor-actions { right: calc(var(--agent-inset) + 18px); top: 20px; }
 html.is-desktop-frameless[data-platform="win32"] #editor .agent-header,
 html.is-desktop-frameless[data-platform="linux"] #editor .agent-header,
 body.is-desktop:not(.is-mac):not(.platform-darwin) #editor .agent-header { padding-top: 46px; }
 html.is-desktop-frameless[data-platform="win32"] #editor .canvas-search-bar,
 html.is-desktop-frameless[data-platform="linux"] #editor .canvas-search-bar,
-body.is-desktop:not(.is-mac):not(.platform-darwin) #editor .canvas-search-bar { top: calc(56px + 44px * var(--ui-scale, 1)); }
+body.is-desktop:not(.is-mac):not(.platform-darwin) #editor .canvas-search-bar { top: calc(30px + 44px * var(--ui-scale, 1)); }
 html.is-desktop-frameless[data-platform="win32"] .appearance-panel,
 html.is-desktop-frameless[data-platform="linux"] .appearance-panel,
-body.is-desktop:not(.is-mac):not(.platform-darwin) .appearance-panel { top: calc(54px + 44px * var(--ui-scale, 1)); }
+body.is-desktop:not(.is-mac):not(.platform-darwin) .appearance-panel { top: calc(26px + 44px * var(--ui-scale, 1)); right: 132px; }
 
 html.is-desktop-frameless[data-platform="darwin"]:not(.is-mac-fullscreen) #home[data-variant="2"] .sidebar,
 html:not(.is-mac-fullscreen) body.is-mac:not(.is-mac-fullscreen) #home[data-variant="2"] .sidebar,

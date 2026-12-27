@@ -7113,7 +7113,7 @@ function normalizeShellUpdateForPlatform(shellUp, currentShellVer) {
   const plat = window.ShiyeDesktop?.platform || "";
   const curVer = currentShellVer || desktopInfoCache?.shellVersion || "1.0.0";
   let effectiveVer = String(shellUp.version).replace(/^v/i, "");
-  if (plat === "darwin" && effectiveVer === "1.13.1") {
+  if (plat === "darwin" && (effectiveVer === "1.13.1" || effectiveVer === "1.13.2")) {
     effectiveVer = "1.12.1";
   }
   if (compareSemverClient(curVer, effectiveVer) >= 0) return null;
