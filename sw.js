@@ -1,4 +1,4 @@
-const CACHE_NAME = "shiyebiji-pwa-v1.13.3";
+const CACHE_NAME = "shiyebiji-pwa-v1.13.4";
 const CORE_ASSETS = [
   "./",
   "./index.html",

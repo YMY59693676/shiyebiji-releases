@@ -615,9 +615,9 @@ function commitSaveNow(options = {}) {
     }
   }
   if (!options?.nonContent && !window.ShiyeDesktop?.isDesktop) {
-    window.GitHubSync?.scheduleAutoPush?.(5000);
+    window.GitHubSync?.scheduleAutoPush?.(5000, active?.id);
   } else if (!options?.nonContent && window.GitHubSync?.isEnabled?.()) {
-    window.GitHubSync?.markLocalActivity?.();
+    window.GitHubSync?.markLocalActivity?.(active?.id);
   }
   updateSaveStatusUI();
 }
@@ -775,12 +775,22 @@ function renderHome() {
     open.setAttribute("aria-label", `打开${board.title}`);
     const info = make("div", "card-info");
     const h3 = make("h3", "", board.title);
-    if (window.CloudSync?.isEnabled?.() && board.syncEnabled !== false) {
-      const bStatus = window.CloudSync.getBoardStatus(board.id);
+    const ghSyncOn = Boolean(window.GitHubSync?.isEnabled?.());
+    const localSyncOn = Boolean(window.CloudSync?.isEnabled?.());
+    if ((ghSyncOn || localSyncOn) && board.syncEnabled !== false) {
+      const bStatus = ghSyncOn
+        ? window.GitHubSync.getBoardStatus(board.id)
+        : window.CloudSync.getBoardStatus(board.id);
       if (bStatus && bStatus !== "local-only") {
         const dot = make("span", "card-sync-dot");
         dot.dataset.syncStatus = bStatus;
-        dot.title = { synced: "已与云盘同步", "local-newer": "有本地改动待同步", "remote-newer": "云盘有更新版本可拉取", conflict: "与云盘存在冲突，点击云同步图标处理" }[bStatus] || "已开启云同步";
+        const cloudLabel = ghSyncOn ? "GitHub 云端" : "云盘";
+        dot.title = {
+          synced: `已与${cloudLabel}同步`,
+          "local-newer": ghSyncOn ? "有本地改动待同步（按 Ctrl+S 上传至 GitHub）" : "有本地改动待同步",
+          "remote-newer": `${cloudLabel}有更新版本可拉取`,
+          conflict: `与${cloudLabel}存在冲突，点击左下角云同步图标处理`,
+        }[bStatus] || "已开启云同步";
         h3.append(dot);
       }
     }
@@ -11314,9 +11324,209 @@ initCanvasSearchAndHelpers();
   let lastAutoCheckAt = 0;
   let pendingConflicts = [];
   let hasLocalUnsyncedHint = false;
+  const boardStatusMap = new Map();
+  let lastInspection = null;
+  let lastRemoteIndex = null;
 
   function isEnabled() {
     return loadConfig().enabled;
+  }
+
+  function formatShortTime(ts) {
+    if (!ts) return "";
+    const d = new Date(ts);
+    const pad = n => String(n).padStart(2, "0");
+    return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  }
+
+  function getBoardStatus(boardId) {
+    if (!isEnabled() || !boardId) return "";
+    const localBoard = (state.boards || []).find(b => b.id === boardId);
+    if (localBoard && localBoard.syncEnabled === false) return "local-only";
+    if (pendingConflicts.some(c => c.kind === "board" && c.boardId === boardId)) return "conflict";
+    if (boardDirtyFormal.has(boardId)) return "local-newer";
+    if (boardStatusMap.has(boardId)) return boardStatusMap.get(boardId);
+    const baselines = loadBaselines();
+    return baselines.boards?.[boardId]?.baseHash ? "synced" : "local-newer";
+  }
+
+  function recomputeUnsyncedHint() {
+    if (pendingConflicts.length > 0) {
+      hasLocalUnsyncedHint = true;
+      return;
+    }
+    let dirty = false;
+    for (const b of state.boards || []) {
+      if (!b || b.syncEnabled === false) continue;
+      const st = getBoardStatus(b.id);
+      if (st && st !== "synced" && st !== "local-only") {
+        dirty = true;
+        break;
+      }
+    }
+    hasLocalUnsyncedHint = dirty;
+  }
+
+  async function inspectStatus({ fetchRemote = true } = {}) {
+    const cfg = loadConfig();
+    if (!cfg.enabled) return null;
+    const baselines = loadBaselines();
+    let remoteIndex = lastRemoteIndex;
+    if (fetchRemote || !remoteIndex) {
+      const idxRead = await readRepoJson(cfg, "index.json");
+      if (!idxRead.ok) {
+        saveConfig({ lastError: idxRead.error });
+        syncSidebarButton();
+        return lastInspection || { overallStatus: "error", error: idxRead.error, boards: [], assets: { status: "error", localCount: (state.assets || []).length, remoteCount: 0 } };
+      }
+      remoteIndex = idxRead.missing || !idxRead.data || typeof idxRead.data !== "object"
+        ? { version: 1, boards: {}, assets: null }
+        : idxRead.data;
+      if (!remoteIndex.boards || typeof remoteIndex.boards !== "object") remoteIndex.boards = {};
+      lastRemoteIndex = remoteIndex;
+    }
+
+    const localAllMap = new Map((state.boards || []).filter(Boolean).map(b => [b.id, b]));
+    const allIds = new Set([...localAllMap.keys(), ...Object.keys(remoteIndex.boards || {})]);
+    const rows = [];
+
+    for (const bid of allIds) {
+      const localBoard = localAllMap.get(bid) || null;
+      const remoteMeta = remoteIndex.boards[bid] || null;
+      if (!localBoard && (state.trash || []).some(t => t?.id === bid)) continue;
+
+      let status = "synced";
+      let noteCount = remoteMeta?.noteCount ?? 0;
+      let charCount = remoteMeta?.charCount ?? 0;
+
+      if (localBoard) {
+        const stats = typeof countBoardStats === "function" ? countBoardStats(localBoard) : { noteCount: (localBoard.notes || []).length, charCount: 0 };
+        noteCount = stats.noteCount;
+        charCount = stats.charCount;
+      }
+
+      if (localBoard && localBoard.syncEnabled === false) {
+        status = "local-only";
+      } else if (pendingConflicts.some(c => c.kind === "board" && c.boardId === bid)) {
+        status = "conflict";
+      } else if (localBoard && !remoteMeta) {
+        status = "local-newer";
+      } else if (!localBoard && remoteMeta) {
+        status = "cloud-only";
+      } else if (localBoard && remoteMeta) {
+        const { hash: localHash } = await prepareBoardPayload(localBoard);
+        const remoteHash = String(remoteMeta.hash || "");
+        const baseHash = baselines.boards[bid]?.baseHash || "";
+        if (localHash === remoteHash) {
+          status = "synced";
+        } else {
+          const localChanged = !baseHash || localHash !== baseHash;
+          const remoteChanged = !baseHash || remoteHash !== baseHash;
+          if (localChanged && !remoteChanged) status = "local-newer";
+          else if (!localChanged && remoteChanged) status = "remote-newer";
+          else status = "conflict";
+        }
+      }
+
+      boardStatusMap.set(bid, status);
+      rows.push({
+        id: bid,
+        title: localBoard?.title || remoteMeta?.title || "未命名画布",
+        noteCount,
+        charCount,
+        hasLocal: Boolean(localBoard),
+        hasRemote: Boolean(remoteMeta),
+        syncEnabled: localBoard ? localBoard.syncEnabled !== false : true,
+        status,
+        localUpdated: localBoard?.updated || 0,
+        remoteUpdated: remoteMeta?.updatedAt || 0,
+        remoteBy: remoteMeta?.updatedBy || "",
+      });
+    }
+
+    const orderRank = { conflict: 0, "remote-newer": 1, "cloud-only": 2, "local-newer": 3, synced: 4, "local-only": 5 };
+    rows.sort((a, b) => (orderRank[a.status] ?? 9) - (orderRank[b.status] ?? 9) || (b.localUpdated || b.remoteUpdated) - (a.localUpdated || a.remoteUpdated));
+
+    const localAssetsPrep = await prepareAssetsPayload(state.assets || []);
+    const remoteAssetsMeta = remoteIndex.assets || null;
+    const remoteAssetsHash = String(remoteAssetsMeta?.hash || "");
+    const baseAssetsHash = baselines.assets?.baseHash || "";
+    let assetsStatus = "synced";
+    if (pendingConflicts.some(c => c.kind === "asset")) {
+      assetsStatus = "conflict";
+    } else if (!remoteAssetsMeta) {
+      assetsStatus = (state.assets || []).length > 0 ? "local-newer" : "synced";
+    } else if (localAssetsPrep.hash !== remoteAssetsHash) {
+      const lCh = !baseAssetsHash || localAssetsPrep.hash !== baseAssetsHash;
+      const rCh = !baseAssetsHash || remoteAssetsHash !== baseAssetsHash;
+      assetsStatus = (lCh && !rCh) ? "local-newer" : (!lCh && rCh) ? "remote-newer" : "conflict";
+    }
+
+    const assetsInfo = {
+      status: assetsStatus,
+      localCount: (state.assets || []).length,
+      remoteCount: remoteAssetsMeta?.count ?? 0,
+      remoteUpdated: remoteAssetsMeta?.updatedAt || 0,
+      remoteBy: remoteAssetsMeta?.updatedBy || "",
+    };
+
+    const allStatuses = [...rows.filter(r => r.syncEnabled).map(r => r.status), assetsStatus];
+    const overallStatus = allStatuses.includes("conflict")
+      ? "conflict"
+      : allStatuses.some(s => s === "local-newer" || s === "remote-newer" || s === "cloud-only")
+        ? "pending"
+        : "synced";
+
+    lastInspection = { overallStatus, boards: rows, assets: assetsInfo, inspectedAt: Date.now() };
+    recomputeUnsyncedHint();
+    syncSidebarButton();
+    if (!$("home").hidden) renderHome();
+    return lastInspection;
+  }
+
+  async function pullSingleBoard(boardId, { interactive = true } = {}) {
+    const cfg = loadConfig();
+    if (!cfg.enabled || !boardId) return { ok: false, error: "参数无效" };
+    if (syncInFlight) return { ok: false, error: "正在同步中，请稍候" };
+    syncInFlight = true;
+    syncSidebarButton();
+    try {
+      const baselines = loadBaselines();
+      const idxRead = await readRepoJson(cfg, "index.json");
+      if (!idxRead.ok) throw new Error(idxRead.error);
+      const remoteMeta = idxRead.data?.boards?.[boardId];
+      if (!remoteMeta) throw new Error("云端未找到该画布");
+      const fileName = remoteMeta.file || await safeBoardFileName(boardId);
+      const got = await readRepoJson(cfg, `boards/${fileName}`);
+      if (!got.ok || got.missing || !got.data?.board) throw new Error(got.error || "读取云端画布失败");
+
+      const localBoard = (state.boards || []).find(b => b.id === boardId);
+      if (localBoard && boardDirtyFormal.has(boardId)) {
+        await window.BoardAutoBackup?.saveNow?.(localBoard, "GitHub 拉取覆盖前备份", true).catch(() => {});
+      }
+      const incoming = structuredClone(got.data.board);
+      await restoreMediaRefs(cfg, incoming);
+      applyRemoteBoardLocally(incoming);
+      baselines.boards[boardId] = { baseHash: String(got.data.hash || remoteMeta.hash || ""), remoteSha: got.sha, syncedAt: Date.now() };
+      saveBaselines(baselines);
+      boardStatusMap.set(boardId, "synced");
+      pendingConflicts = pendingConflicts.filter(c => !(c.kind === "board" && c.boardId === boardId));
+      recomputeUnsyncedHint();
+      commitSaveNow({ nonContent: true });
+      saveConfig({ lastSyncAt: Date.now(), lastError: "" });
+      if (!$("home").hidden) renderHome();
+      window.MediaStore?.hydrateState?.(state, () => refreshHydratedMediaUI());
+      if (interactive) showToast(`已从 GitHub 拉取「${incoming.title || "未命名画布"}」`);
+      return { ok: true };
+    } catch (err) {
+      const msg = String(err?.message || err || "拉取失败");
+      saveConfig({ lastError: msg });
+      if (interactive) showToast(`拉取失败：${msg}`, "error");
+      return { ok: false, error: msg };
+    } finally {
+      syncInFlight = false;
+      syncSidebarButton();
+    }
   }
 
   function getStatusSummary() {
@@ -11513,8 +11723,11 @@ initCanvasSearchAndHelpers();
       const baselines = loadBaselines();
       const res = await pushBoardToRepo(cfg, board, baselines, { force });
       if (res.status === "conflict") {
-        pendingConflicts = [res.conflict];
+        pendingConflicts = [...pendingConflicts.filter(c => !(c.kind === "board" && c.boardId === board.id)), res.conflict];
+        boardStatusMap.set(board.id, "conflict");
+        hasLocalUnsyncedHint = true;
         saveConfig({ lastError: "" });
+        if (!$("home").hidden) renderHome();
         if (interactive) openConflictDialog(pendingConflicts);
         return { ok: false, status: "conflict", conflict: res.conflict };
       }
@@ -11527,9 +11740,13 @@ initCanvasSearchAndHelpers();
         saveConfig({ lastError: idxRes.error || "更新云端目录失败" });
         return idxRes;
       }
+      if (idxRes.index) lastRemoteIndex = idxRes.index;
       saveBaselines(baselines);
-      hasLocalUnsyncedHint = false;
+      boardStatusMap.set(board.id, "synced");
+      pendingConflicts = pendingConflicts.filter(c => !(c.kind === "board" && c.boardId === board.id));
+      recomputeUnsyncedHint();
       saveConfig({ lastSyncAt: Date.now(), lastError: "" });
+      if (!$("home").hidden) renderHome();
       return { ok: true, status: "pushed" };
     } catch (err) {
       const msg = String(err?.message || err || "同步失败");
@@ -11574,7 +11791,12 @@ initCanvasSearchAndHelpers();
       // 1. Sync every board (3-way baseline comparison)
       const localMap = new Map();
       for (const b of state.boards || []) {
-        if (b && b.syncEnabled !== false) localMap.set(b.id, b);
+        if (!b) continue;
+        if (b.syncEnabled === false) {
+          boardStatusMap.set(b.id, "local-only");
+        } else {
+          localMap.set(b.id, b);
+        }
       }
       const allBoardIds = new Set([...localMap.keys(), ...Object.keys(remoteIndex.boards)]);
 
@@ -11589,12 +11811,15 @@ initCanvasSearchAndHelpers();
           if (pRes.ok) {
             pushedBoardMetas[bid] = pRes.meta;
             pushedCount++;
+            boardDirtyFormal.delete(bid);
+            boardLastContentSig.set(bid, computeBoardContentSig(localBoard));
+            boardStatusMap.set(bid, "synced");
           }
           continue;
         }
 
         if (!localBoard && remoteMeta) {
-          // Cloud-only board -> pull locally (skip if user intentionally moved to trash? Only pull if not in local trash!)
+          // Cloud-only board -> pull locally (skip if user intentionally moved to trash)
           const inLocalTrash = (state.trash || []).some(t => t?.id === bid);
           if (inLocalTrash) continue;
           const fileName = remoteMeta.file || await safeBoardFileName(bid);
@@ -11604,6 +11829,7 @@ initCanvasSearchAndHelpers();
             await restoreMediaRefs(cfg, incoming);
             applyRemoteBoardLocally(incoming);
             baselines.boards[bid] = { baseHash: String(got.data.hash || remoteMeta.hash || ""), remoteSha: got.sha, syncedAt: Date.now() };
+            boardStatusMap.set(bid, "synced");
             pulledCount++;
             stateChangedLocally = true;
           }
@@ -11615,6 +11841,9 @@ initCanvasSearchAndHelpers();
           const remoteHash = String(remoteMeta.hash || "");
           if (localHash === remoteHash) {
             baselines.boards[bid] = { baseHash: localHash, remoteSha: baselines.boards[bid]?.remoteSha || "", syncedAt: Date.now() };
+            boardDirtyFormal.delete(bid);
+            boardLastContentSig.set(bid, computeBoardContentSig(localBoard));
+            boardStatusMap.set(bid, "synced");
             continue;
           }
           const localChanged = !baseHash || localHash !== baseHash;
@@ -11622,10 +11851,15 @@ initCanvasSearchAndHelpers();
 
           if (localChanged && !remoteChanged) {
             const pRes = await pushBoardToRepo(cfg, localBoard, baselines, { force: false });
-            if (pRes.status === "conflict") conflicts.push(pRes.conflict);
-            else if (pRes.ok) {
+            if (pRes.status === "conflict") {
+              conflicts.push(pRes.conflict);
+              boardStatusMap.set(bid, "conflict");
+            } else if (pRes.ok) {
               pushedBoardMetas[bid] = pRes.meta;
               pushedCount++;
+              boardDirtyFormal.delete(bid);
+              boardLastContentSig.set(bid, computeBoardContentSig(localBoard));
+              boardStatusMap.set(bid, "synced");
             }
           } else if (!localChanged && remoteChanged) {
             const fileName = remoteMeta.file || await safeBoardFileName(bid);
@@ -11638,6 +11872,7 @@ initCanvasSearchAndHelpers();
               await restoreMediaRefs(cfg, incoming);
               applyRemoteBoardLocally(incoming);
               baselines.boards[bid] = { baseHash: String(got.data.hash || remoteHash), remoteSha: got.sha, syncedAt: Date.now() };
+              boardStatusMap.set(bid, "synced");
               pulledCount++;
               stateChangedLocally = true;
             }
@@ -11646,6 +11881,7 @@ initCanvasSearchAndHelpers();
             const fileName = remoteMeta.file || await safeBoardFileName(bid);
             const got = await readRepoJson(cfg, `boards/${fileName}`);
             if (got.ok && !got.missing && got.data?.board) {
+              boardStatusMap.set(bid, "conflict");
               conflicts.push({
                 kind: "board",
                 boardId: bid,
@@ -11811,12 +12047,14 @@ initCanvasSearchAndHelpers();
           saveConfig({ lastError: idxPut.error });
           return { ok: false, error: idxPut.error };
         }
+        if (idxPut.index) lastRemoteIndex = idxPut.index;
+      } else {
+        lastRemoteIndex = remoteIndex;
       }
 
       saveBaselines(baselines);
       if (stateChangedLocally) {
         commitSaveNow({ nonContent: true });
-        if (!$("home").hidden) renderHome();
         if (!$("assets-page").hidden && typeof renderAssetsPage === "function") renderAssetsPage();
         if (typeof renderAssetDock === "function") renderAssetDock();
         window.MediaStore?.hydrateState?.(state, () => refreshHydratedMediaUI());
@@ -11826,6 +12064,8 @@ initCanvasSearchAndHelpers();
       pendingConflicts = conflicts;
       hasLocalUnsyncedHint = conflicts.length > 0;
       saveConfig({ lastSyncAt: Date.now(), lastError: "" });
+      if (!$("home").hidden) renderHome();
+      updateSaveStatusUI();
 
       if (conflicts.length > 0) {
         if (interactive) openConflictDialog(conflicts);
@@ -11867,12 +12107,16 @@ initCanvasSearchAndHelpers();
         if (!res.ok) throw new Error(res.error);
         const idxRes = await saveIndexWithRetry(cfg, idx => { idx.boards[item.boardId] = res.meta; }, baselines);
         if (!idxRes.ok) throw new Error(idxRes.error);
+        if (idxRes.index) lastRemoteIndex = idxRes.index;
+        boardDirtyFormal.delete(item.boardId);
+        boardStatusMap.set(item.boardId, "synced");
       } else if (choice === "remote") {
         await window.BoardAutoBackup?.saveNow?.(item.localBoard, "冲突采用云端前备份", true).catch(() => {});
         const incoming = structuredClone(item.remoteBoard);
         await restoreMediaRefs(cfg, incoming);
         applyRemoteBoardLocally(incoming);
         baselines.boards[item.boardId] = { baseHash: item.remoteHash, remoteSha: item.remoteSha, syncedAt: Date.now() };
+        boardStatusMap.set(item.boardId, "synced");
       } else if (choice === "both") {
         // Keep remote as the original board ID, save local version as a brand-new conflict copy & push it!
         const copy = structuredClone(item.localBoard);
@@ -11885,10 +12129,13 @@ initCanvasSearchAndHelpers();
         await restoreMediaRefs(cfg, incoming);
         applyRemoteBoardLocally(incoming);
         baselines.boards[item.boardId] = { baseHash: item.remoteHash, remoteSha: item.remoteSha, syncedAt: Date.now() };
+        boardStatusMap.set(item.boardId, "synced");
 
         const copyPush = await pushBoardToRepo(cfg, copy, baselines, { force: true });
         if (copyPush.ok) {
-          await saveIndexWithRetry(cfg, idx => { idx.boards[copy.id] = copyPush.meta; }, baselines);
+          const idxRes = await saveIndexWithRetry(cfg, idx => { idx.boards[copy.id] = copyPush.meta; }, baselines);
+          if (idxRes.index) lastRemoteIndex = idxRes.index;
+          boardStatusMap.set(copy.id, "synced");
         }
       }
     } else if (item.kind === "asset") {
@@ -12205,18 +12452,235 @@ initCanvasSearchAndHelpers();
     host.append(card);
   }
 
-  function openDialog() {
+  async function openDialog(showConfig = false) {
     const cfg = loadConfig();
     if (!cfg.enabled) {
       openPreferencesDialog("sync");
       return;
     }
-    const wrap = make("div", "gh-center-wrap");
-    const host = make("div", "desktop-settings-wrap");
-    renderSettingsCardInto(host, () => {
-      if ($("dialog")?.open) openDialog();
-    });
-    wrap.append(host);
+
+    if (showConfig) {
+      const wrap = make("div", "gh-center-wrap");
+      const host = make("div", "desktop-settings-wrap");
+      renderSettingsCardInto(host, () => {
+        if ($("dialog")?.open) openDialog(loadConfig().enabled ? false : true);
+      });
+      wrap.append(host);
+
+      const foot = make("div", "prefs-footer");
+      const left = make("div", "desktop-settings-actions");
+      left.append(button("返回同步列表", () => openDialog(false)));
+      if (window.CloudSync?.isAvailable?.()) {
+        left.append(button("切换至本地网盘同步", () => window.CloudSync.openDialog(false)));
+      }
+      foot.append(left, button("完成", () => $("dialog").close(), "primary"));
+      wrap.append(foot);
+      showDialog("GitHub 跨端同步配置", wrap);
+      $("dialog").classList.add("prefs-dialog");
+      return;
+    }
+
+    const wrap = make("div", "sync-dialog-wrap gh-center-wrap");
+    const topCard = make("section", "desktop-settings-card");
+    const topHead = make("div", "desktop-settings-head");
+    const statusPill = make("span", "sync-pill is-pending", "检查状态中…");
+    topHead.append(
+      make("h3", "", `GitHub 私有云同步 · ${cfg.owner}/${cfg.repo}`),
+      statusPill
+    );
+    const metaLine = make("p", "desktop-settings-meta",
+      `设备名「${cfg.deviceName}」· 上次同步：${formatDesktopTime(cfg.lastSyncAt)} · 本地修改默认暂存本机，按 Ctrl+S 上传云端`);
+    const topActs = make("div", "desktop-settings-actions");
+    const listWrap = make("ul", "sync-board-list");
+    listWrap.append(make("li", "sync-guide-box", "正在比对本机画布与 GitHub 私有仓状态…"));
+
+    const renderListFromInspection = inspected => {
+      const latestCfg = loadConfig();
+      metaLine.textContent = `设备名「${latestCfg.deviceName}」· 上次同步：${formatDesktopTime(latestCfg.lastSyncAt)} · 本地修改默认暂存本机，按 Ctrl+S 上传云端`;
+
+      const statusTextMap = {
+        synced: "全部已同步",
+        pending: "有云端更新或本地改动",
+        conflict: "存在冲突待处理",
+        error: "连接暂未完成",
+      };
+      const ov = inspected?.overallStatus || "synced";
+      statusPill.textContent = statusTextMap[ov] || "已连接";
+      statusPill.className = `sync-pill ${ov === "synced" ? "is-synced" : (ov === "conflict" || ov === "error") ? "is-conflict" : "is-pending"}`;
+
+      topActs.replaceChildren();
+      const syncNowBtn = button("立即全量同步", async () => {
+        syncNowBtn.disabled = true;
+        syncNowBtn.textContent = "同步中…";
+        await syncAll({ interactive: true, silentUpToDate: false });
+        if ($("dialog")?.open) {
+          const next = await inspectStatus({ fetchRemote: true });
+          renderListFromInspection(next);
+        }
+      }, "primary");
+      topActs.append(
+        syncNowBtn,
+        button("刷新检查", async () => {
+          statusPill.textContent = "检查状态中…";
+          statusPill.className = "sync-pill is-pending";
+          const next = await inspectStatus({ fetchRemote: true });
+          if ($("dialog")?.open) renderListFromInspection(next);
+        }),
+        button("复制手机配对码", async () => {
+          const code = makePairingCode();
+          if (!code) return;
+          try {
+            if (window.ShiyeDesktop?.writeClipboardText) window.ShiyeDesktop.writeClipboardText(code);
+            else await navigator.clipboard.writeText(code);
+            showToast("已复制手机配对码（含本机令牌，请仅发给自己并尽快删除消息）");
+          } catch {
+            prompt("请手动复制下方配对码并在手机端粘贴导入：", code);
+          }
+        }),
+        button("修改配置", () => openDialog(true)),
+        button("停用同步", () => {
+          saveConfig({ enabled: false, lastError: "" });
+          pendingConflicts = [];
+          hasLocalUnsyncedHint = false;
+          boardStatusMap.clear();
+          lastInspection = null;
+          syncSidebarButton();
+          if (!$("home").hidden) renderHome();
+          showToast("已停用 GitHub 跨端同步（本机画布与仓库数据均保留）");
+          $("dialog").close();
+        }, "danger")
+      );
+
+      listWrap.replaceChildren();
+      if (inspected?.error) {
+        listWrap.append(make("li", "sync-guide-box", `读取 GitHub 仓库失败：${inspected.error}`));
+        return;
+      }
+
+      const pillMeta = {
+        synced: ["已同步", "is-synced"],
+        "local-newer": ["待上传", "is-pending"],
+        "remote-newer": ["云端有新版", "is-pending"],
+        "cloud-only": ["仅在云端", "is-cloud"],
+        conflict: ["有冲突", "is-conflict"],
+        "local-only": ["仅存本机", "is-local"],
+      };
+
+      const rows = inspected?.boards || [];
+      if (!rows.length) {
+        listWrap.append(make("li", "sync-guide-box", "本机和云端还没有画布，新建画布后将默认参与 GitHub 跨端同步。"));
+      } else {
+        for (const row of rows) {
+          const li = make("li", `sync-board-row${row.status === "conflict" ? " is-conflict" : ""}`);
+          li.dataset.syncBoardRow = row.id;
+
+          if (row.hasLocal) {
+            const chk = make("input", "sync-board-check");
+            chk.type = "checkbox";
+            chk.checked = row.syncEnabled;
+            chk.title = row.syncEnabled ? "取消勾选则此画布仅存本机，不上传到 GitHub" : "勾选后此画布将参与 GitHub 跨端同步";
+            chk.addEventListener("change", async () => {
+              const b = state.boards.find(x => x.id === row.id);
+              if (!b) return;
+              b.syncEnabled = chk.checked;
+              commitSaveNow({ nonContent: true });
+              if (b.syncEnabled) {
+                const res = await pushSingleBoard(b, { interactive: true });
+                if (res?.status === "conflict") return;
+              } else {
+                boardStatusMap.set(b.id, "local-only");
+                if (!$("home").hidden) renderHome();
+              }
+              if ($("dialog")?.open) {
+                const next = await inspectStatus({ fetchRemote: true });
+                renderListFromInspection(next);
+              }
+            });
+            li.append(chk);
+          }
+
+          const meta = make("div", "sync-board-meta");
+          const subParts = [`${row.noteCount} 张纸片`];
+          if (row.charCount) subParts.push(`${row.charCount} 字`);
+          if (row.remoteUpdated) {
+            subParts.push(`云端 ${formatShortTime(row.remoteUpdated)}${row.remoteBy ? `（${row.remoteBy}）` : ""}`);
+          } else {
+            subParts.push("尚未上传至 GitHub");
+          }
+          meta.append(
+            make("span", "sync-board-title", row.title),
+            make("span", "sync-board-sub", subParts.join(" · "))
+          );
+
+          const [pTxt, pCls] = pillMeta[row.status] || ["已同步", "is-synced"];
+          const acts = make("div", "sync-board-actions");
+          acts.append(make("span", `sync-pill ${pCls}`, pTxt));
+
+          if (row.status === "cloud-only" || row.status === "remote-newer") {
+            acts.append(button("拉取", async () => {
+              await pullSingleBoard(row.id, { interactive: true });
+              if ($("dialog")?.open) {
+                const next = await inspectStatus({ fetchRemote: true });
+                renderListFromInspection(next);
+              }
+            }, "primary"));
+          } else if (row.status === "local-newer") {
+            acts.append(button("上传", async () => {
+              const b = state.boards.find(x => x.id === row.id);
+              if (!b) return;
+              const res = await pushSingleBoard(b, { interactive: true });
+              if (res?.status !== "conflict" && $("dialog")?.open) {
+                const next = await inspectStatus({ fetchRemote: true });
+                renderListFromInspection(next);
+              }
+            }));
+          } else if (row.status === "conflict") {
+            acts.append(button("处理冲突", async () => {
+              const hit = pendingConflicts.find(c => c.kind === "board" && c.boardId === row.id);
+              if (hit) {
+                openConflictDialog([hit, ...pendingConflicts.filter(c => c !== hit)]);
+                return;
+              }
+              await syncAll({ interactive: true, silentUpToDate: false });
+            }, "danger-primary"));
+          }
+
+          li.append(meta, acts);
+          listWrap.append(li);
+        }
+      }
+
+      // Global Assets Library row
+      const aInfo = inspected?.assets || { status: "synced", localCount: (state.assets || []).length, remoteCount: 0 };
+      const aRow = make("li", `sync-board-row${aInfo.status === "conflict" ? " is-conflict" : ""}`);
+      aRow.dataset.syncAssetsRow = "1";
+      const aMeta = make("div", "sync-board-meta");
+      const aSub = [`本机 ${aInfo.localCount} 项`, `云端 ${aInfo.remoteCount} 项`];
+      if (aInfo.remoteUpdated) {
+        aSub.push(`更新 ${formatShortTime(aInfo.remoteUpdated)}${aInfo.remoteBy ? `（${aInfo.remoteBy}）` : ""}`);
+      }
+      aMeta.append(
+        make("span", "sync-board-title", "创作资产库（角色 / 场景 / 道具）"),
+        make("span", "sync-board-sub", aSub.join(" · "))
+      );
+      const [aTxt, aCls] = pillMeta[aInfo.status] || ["已同步", "is-synced"];
+      const aActs = make("div", "sync-board-actions");
+      aActs.append(make("span", `sync-pill ${aCls}`, aTxt));
+      if (aInfo.status !== "synced") {
+        aActs.append(button(aInfo.status === "conflict" ? "处理冲突" : "同步资产", async () => {
+          await syncAll({ interactive: true, silentUpToDate: false });
+          if ($("dialog")?.open) {
+            const next = await inspectStatus({ fetchRemote: true });
+            renderListFromInspection(next);
+          }
+        }, aInfo.status === "conflict" ? "danger-primary" : ""));
+      }
+      aRow.append(aMeta, aActs);
+      listWrap.append(aRow);
+    };
+
+    topCard.append(topHead, metaLine, topActs);
+    wrap.append(topCard, listWrap);
 
     const foot = make("div", "prefs-footer");
     const left = make("div", "desktop-settings-actions");
@@ -12225,12 +12689,18 @@ initCanvasSearchAndHelpers();
     }
     foot.append(left, button("完成", () => $("dialog").close(), "primary"));
     wrap.append(foot);
+
     showDialog("GitHub 跨端同步中心", wrap);
     $("dialog").classList.add("prefs-dialog");
+
+    if (lastInspection) renderListFromInspection(lastInspection);
+    const fresh = await inspectStatus({ fetchRemote: true });
+    if ($("dialog")?.open && fresh) renderListFromInspection(fresh);
   }
 
-  function scheduleAutoPush(delayMs = 5000) {
+  function scheduleAutoPush(delayMs = 5000, boardId = "") {
     if (!isEnabled()) return;
+    if (boardId) boardStatusMap.set(boardId, "local-newer");
     hasLocalUnsyncedHint = true;
     syncSidebarButton();
     if (autoPushTimer) clearTimeout(autoPushTimer);
@@ -12242,10 +12712,12 @@ initCanvasSearchAndHelpers();
     }, Math.max(1500, Number(delayMs) || 5000));
   }
 
-  function markLocalActivity() {
+  function markLocalActivity(boardId = "") {
     if (!isEnabled()) return;
+    if (boardId) boardStatusMap.set(boardId, "local-newer");
     hasLocalUnsyncedHint = true;
     syncSidebarButton();
+    if (!$("home").hidden) renderHome();
   }
 
   // Lifecycle auto-sync hooks (boot, foreground resume, network reconnect)
@@ -12284,6 +12756,10 @@ initCanvasSearchAndHelpers();
     testConnection,
     syncAll,
     pushSingleBoard,
+    pullSingleBoard,
+    inspectStatus,
+    getBoardStatus,
+    getLastInspection: () => lastInspection,
     scheduleAutoPush,
     markLocalActivity,
     openConflictDialog,
