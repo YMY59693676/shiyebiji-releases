@@ -1,11 +1,11 @@
 {
-  "version": "1.13.2",
+  "version": "1.13.3",
   "minShellVersion": "1.1.0",
   "recommendedShellVersion": "1.13.2",
   "releaseUrl": "https://github.com/YMY59693676/shiyebiji-releases/releases/latest",
-  "bundleFile": "web-bundle-1.13.2.json.gz",
-  "sha256": "862c7c63ed0543be06b2c3cf58b6ff51ef8c7083b7e9a3ba2e10ae37b841d19d",
-  "size": 1475965,
+  "bundleFile": "web-bundle-1.13.3.json.gz",
+  "sha256": "86d905d757b5d667ca449624f91c4b12f3af2cfc34974649138af4374874cfb2",
+  "size": 1500081,
   "installers": {
     "mac-arm64": {
       "file": "ShiyeBiji-macOS-AppleSilicon-1.12.1.dmg",
@@ -28,6 +28,6 @@
       "sha256": "1dd4283f52e63fafa9c9de54abf2dd0bb0472da0c95bcf0c239649522784c463"
     }
   },
-  "notes": "v1.13.2：修复 Windows 无边框最大化 8px 越界及截图工具选框偏移、恢复画布右上角与顶栏齐平、修复手机端首次进入停在开屏点阵背景的问题。",
-  "publishedAt": "2026-12-27T07:18:26.483Z"
+  "notes": "v1.13.3：新增 GitHub 私有仓全端自动同步（Windows / Mac / iPhone），支持画布与全局资产库增量同步、配图去重、三向冲突弹窗及一键手机配对码。",
+  "publishedAt": "2026-12-28T05:44:01.435Z"
 }
