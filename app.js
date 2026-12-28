@@ -614,6 +614,11 @@ function commitSaveNow(options = {}) {
       boardLastContentSig.set(active.id, nextSig);
     }
   }
+  if (!options?.nonContent && !window.ShiyeDesktop?.isDesktop) {
+    window.GitHubSync?.scheduleAutoPush?.(5000);
+  } else if (!options?.nonContent && window.GitHubSync?.isEnabled?.()) {
+    window.GitHubSync?.markLocalActivity?.();
+  }
   updateSaveStatusUI();
 }
 function save(options = {}) {
@@ -8513,10 +8518,18 @@ function openPreferencesDialog(initialTab = "appearance") {
         button("完成", () => $("dialog").close(), "primary")
       );
     } else if (currentTab === "sync") {
+      if (window.GitHubSync?.renderSettingsCardInto) {
+        const ghHost = make("div", "desktop-settings-wrap");
+        ghHost.id = "prefs-github-sync-host";
+        pane.append(ghHost);
+        window.GitHubSync.renderSettingsCardInto(ghHost, () => {
+          if ($("dialog").open && currentTab === "sync") renderTab();
+        });
+      }
       if (window.ShiyeDesktop?.isDesktop) {
         const deskHost = make("div", "desktop-settings-wrap");
         deskHost.id = "prefs-desktop-sync-host";
-        deskHost.append(make("p", "prefs-row-desc", "正在读取云同步与本地备份状态…"));
+        deskHost.append(make("p", "prefs-row-desc", "正在读取本地网盘同步与备份状态…"));
         pane.append(deskHost);
         renderDesktopSettingsCardsInto(deskHost, () => {
           if ($("dialog").open && currentTab === "sync") renderTab();
@@ -9214,25 +9227,48 @@ async function formalSaveBoard(targetBoard = active, { triggerSync = true, silen
       runDesktopAutoBackup(false).catch(() => {});
     }
 
-    const canCloudSync = Boolean(triggerSync && window.CloudSync?.isEnabled?.() && board.syncEnabled !== false);
-    if (canCloudSync) {
+    const canLocalCloudSync = Boolean(triggerSync && window.CloudSync?.isEnabled?.() && board.syncEnabled !== false);
+    const canGhSync = Boolean(triggerSync && window.GitHubSync?.isEnabled?.() && board.syncEnabled !== false);
+    if (canLocalCloudSync || canGhSync) {
       updateSaveStatusUI("正式保存并同步中…");
-      const res = await window.CloudSync.pushSingleBoard(board, false, true);
-      if (res?.status === "conflict") {
-        window.CloudSync.openConflictDialog?.(res);
-        updateSaveStatusUI("云盘有冲突待处理");
-        return { ok: false, conflict: true, res };
+      let localSynced = false;
+      let ghSynced = false;
+      if (canLocalCloudSync) {
+        const res = await window.CloudSync.pushSingleBoard(board, false, true);
+        if (res?.status === "conflict") {
+          window.CloudSync.openConflictDialog?.(res);
+          updateSaveStatusUI("云盘有冲突待处理");
+          return { ok: false, conflict: true, res };
+        }
+        if (!res?.ok) {
+          updateSaveStatusUI("已本地保存（网盘同步失败）");
+          if (!silent) showToast(`已正式保存至本机，但本地网盘同步失败：${res?.error || "请检查云盘目录"}`, "error");
+          return { ok: false, syncError: res?.error || "云同步失败" };
+        }
+        localSynced = true;
       }
-      if (!res?.ok) {
-        updateSaveStatusUI("已本地保存（同步失败）");
-        if (!silent) showToast(`已正式保存至本机，但云同步失败：${res?.error || "请检查云盘目录"}`, "error");
-        return { ok: false, syncError: res?.error || "云同步失败" };
+      if (canGhSync) {
+        const ghRes = await window.GitHubSync.pushSingleBoard(board, { interactive: !silent });
+        if (ghRes?.status === "conflict") {
+          updateSaveStatusUI("GitHub 云端有冲突待处理");
+          return { ok: false, conflict: true, res: ghRes };
+        }
+        if (!ghRes?.ok) {
+          updateSaveStatusUI("已本地保存（GitHub 同步待重试）");
+          if (!silent) showToast(`已正式保存至本机，GitHub 同步暂未完成：${ghRes?.error || "网络波动，稍后自动重试"}`, "error");
+          boardDirtyFormal.delete(board.id);
+          boardLastFormalSave.set(board.id, Date.now());
+          boardLastContentSig.set(board.id, computeBoardContentSig(board));
+          return { ok: true, synced: localSynced, ghError: ghRes?.error || "" };
+        }
+        ghSynced = true;
       }
       boardDirtyFormal.delete(board.id);
       boardLastFormalSave.set(board.id, Date.now());
       boardLastContentSig.set(board.id, computeBoardContentSig(board));
       updateSaveStatusUI("已正式保存并同步");
-      if (!silent) showToast(`已正式保存「${board.title}」并同步至云盘`);
+      const targetLabel = localSynced && ghSynced ? "云盘与 GitHub" : ghSynced ? "GitHub 私有仓" : "云盘";
+      if (!silent) showToast(`已正式保存「${board.title}」并同步至${targetLabel}`);
       return { ok: true, synced: true };
     }
 
@@ -10271,8 +10307,14 @@ initCanvasSearchAndHelpers();
 
   function updateSidebarButton() {
     if (!homeBtn) return;
+    if (window.GitHubSync?.syncSidebarButton) {
+      window.GitHubSync.syncSidebarButton(lastInspection);
+      return;
+    }
     if (!isAvailable()) {
-      homeBtn.hidden = true;
+      homeBtn.hidden = false;
+      homeBtn.dataset.syncState = "disabled";
+      homeBtn.title = "GitHub 跨端云同步（未配置 · 点击配置）";
       return;
     }
     homeBtn.hidden = false;
@@ -10824,7 +10866,13 @@ initCanvasSearchAndHelpers();
 
   if (homeBtn && !homeBtn.dataset.bound) {
     homeBtn.dataset.bound = "1";
-    homeBtn.addEventListener("click", () => openCloudSyncDialog(false));
+    homeBtn.addEventListener("click", () => {
+      if (window.GitHubSync?.isEnabled?.() || !isAvailable()) {
+        window.GitHubSync?.openDialog?.();
+      } else {
+        openCloudSyncDialog(false);
+      }
+    });
   }
   if (isAvailable()) {
     syncApi.onRemoteChanged?.(() => {
@@ -10846,6 +10894,1403 @@ initCanvasSearchAndHelpers();
     pullSingleBoard,
     openDialog: openCloudSyncDialog,
     openConflictDialog: openSyncConflictDialog,
+  };
+})();
+
+// =========================================================================
+// Cross-Device GitHub Private-Repo HTTPS 3-Way Sync (Win / Mac / iPhone)
+// Zero server cost; each user binds their own private GitHub repository.
+// Stores per-board JSON + deduplicated media + per-item auto-merged assets.
+// =========================================================================
+(() => {
+  const CFG_KEY = "shiyebiji.ghSync.config.v1";
+  const BASE_KEY = "shiyebiji.ghSync.baselines.v1";
+  const PAIR_PREFIX = "SYB-GH1:";
+  const MAX_MEDIA_BYTES = 10 * 1024 * 1024;
+  const MEDIA_REF_PREFIX = "gh-media://";
+
+  function detectDefaultDeviceName() {
+    const ua = navigator.userAgent || "";
+    if (/iPhone/i.test(ua)) return "iPhone";
+    if (/iPad/i.test(ua)) return "iPad";
+    if (/Android/i.test(ua)) return "Android";
+    if (window.ShiyeDesktop?.platform === "darwin" || /Macintosh|Mac OS/i.test(ua)) return "Mac";
+    if (window.ShiyeDesktop?.platform === "win32" || /Windows/i.test(ua)) return "Windows";
+    return "Web 设备";
+  }
+
+  function loadConfig() {
+    const fallback = {
+      enabled: false,
+      owner: "",
+      repo: "",
+      branch: "main",
+      token: "",
+      deviceName: detectDefaultDeviceName(),
+      lastSyncAt: 0,
+      lastError: "",
+    };
+    try {
+      const raw = localStorage.getItem(CFG_KEY);
+      if (!raw) return fallback;
+      const p = JSON.parse(raw);
+      return {
+        enabled: Boolean(p?.enabled && p?.owner && p?.repo && p?.token),
+        owner: String(p?.owner || "").trim(),
+        repo: String(p?.repo || "").trim(),
+        branch: String(p?.branch || "main").trim() || "main",
+        token: String(p?.token || "").trim(),
+        deviceName: String(p?.deviceName || detectDefaultDeviceName()).trim() || detectDefaultDeviceName(),
+        lastSyncAt: Number(p?.lastSyncAt) || 0,
+        lastError: String(p?.lastError || ""),
+      };
+    } catch {
+      return fallback;
+    }
+  }
+
+  function saveConfig(patch) {
+    const cur = loadConfig();
+    const next = { ...cur, ...(patch || {}) };
+    next.owner = String(next.owner || "").trim();
+    next.repo = String(next.repo || "").trim();
+    next.branch = String(next.branch || "main").trim() || "main";
+    next.token = String(next.token || "").trim();
+    next.deviceName = String(next.deviceName || detectDefaultDeviceName()).trim() || detectDefaultDeviceName();
+    if (!next.owner || !next.repo || !next.token) next.enabled = false;
+    try { localStorage.setItem(CFG_KEY, JSON.stringify(next)); } catch {}
+    syncSidebarButton();
+    return next;
+  }
+
+  function loadBaselines() {
+    const empty = { boards: {}, assets: { baseHash: "", remoteSha: "", itemHashes: {}, syncedAt: 0 }, indexSha: "" };
+    try {
+      const raw = localStorage.getItem(BASE_KEY);
+      if (!raw) return empty;
+      const p = JSON.parse(raw);
+      return {
+        boards: p?.boards && typeof p.boards === "object" ? p.boards : {},
+        assets: p?.assets && typeof p.assets === "object"
+          ? {
+              baseHash: String(p.assets.baseHash || ""),
+              remoteSha: String(p.assets.remoteSha || ""),
+              itemHashes: p.assets.itemHashes && typeof p.assets.itemHashes === "object" ? p.assets.itemHashes : {},
+              syncedAt: Number(p.assets.syncedAt) || 0,
+            }
+          : empty.assets,
+        indexSha: String(p?.indexSha || ""),
+      };
+    } catch {
+      return empty;
+    }
+  }
+
+  function saveBaselines(next) {
+    try { localStorage.setItem(BASE_KEY, JSON.stringify(next)); } catch {}
+  }
+
+  function parseRepoSpec(input) {
+    const s = String(input || "").trim().replace(/\.git$/i, "").replace(/\/+$/, "");
+    const mUrl = s.match(/github\.com\/([^/\s]+)\/([^/\s]+)/i);
+    if (mUrl) return { owner: mUrl[1], repo: mUrl[2] };
+    const mPair = s.match(/^([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)$/);
+    if (mPair) return { owner: mPair[1], repo: mPair[2] };
+    return null;
+  }
+
+  function utf8ToBase64(str) {
+    const bytes = new TextEncoder().encode(String(str || ""));
+    let binary = "";
+    const chunk = 8192;
+    for (let i = 0; i < bytes.length; i += chunk) {
+      binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
+    }
+    return btoa(binary);
+  }
+
+  function base64ToUtf8(b64) {
+    const clean = String(b64 || "").replace(/\s+/g, "");
+    const binary = atob(clean);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+    return new TextDecoder("utf-8").decode(bytes);
+  }
+
+  function makePairingCode(cfg = loadConfig()) {
+    if (!cfg.owner || !cfg.repo || !cfg.token) return "";
+    const payload = JSON.stringify({ o: cfg.owner, r: cfg.repo, b: cfg.branch || "main", t: cfg.token });
+    return PAIR_PREFIX + utf8ToBase64(payload).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  }
+
+  function parsePairingCode(code) {
+    const raw = String(code || "").trim();
+    if (!raw.startsWith(PAIR_PREFIX)) return null;
+    try {
+      const b64 = raw.slice(PAIR_PREFIX.length).replace(/-/g, "+").replace(/_/g, "/");
+      const pad = b64.length % 4 ? "=".repeat(4 - (b64.length % 4)) : "";
+      const parsed = JSON.parse(base64ToUtf8(b64 + pad));
+      if (!parsed?.o || !parsed?.r || !parsed?.t) return null;
+      return {
+        owner: String(parsed.o).trim(),
+        repo: String(parsed.r).trim(),
+        branch: String(parsed.b || "main").trim() || "main",
+        token: String(parsed.t).trim(),
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  async function sha256Hex(str) {
+    const text = String(str || "");
+    if (typeof crypto !== "undefined" && crypto.subtle?.digest) {
+      try {
+        const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+        return [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, "0")).join("");
+      } catch {}
+    }
+    let h1 = 0xdeadbeef, h2 = 0x41c6ce57;
+    for (let i = 0; i < text.length; i++) {
+      const ch = text.charCodeAt(i);
+      h1 = Math.imul(h1 ^ ch, 2654435761);
+      h2 = Math.imul(h2 ^ ch, 1597334677);
+    }
+    h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+    h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+    return (h2 >>> 0).toString(16).padStart(8, "0") + (h1 >>> 0).toString(16).padStart(8, "0");
+  }
+
+  async function safeBoardFileName(boardId) {
+    const raw = String(boardId || "board");
+    if (/^[a-z0-9_-]{1,64}$/.test(raw)) return `${raw}.json`;
+    const clean = raw.replace(/[^A-Za-z0-9_-]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 36) || "board";
+    const digest = await sha256Hex(raw);
+    return `${clean}-${digest.slice(0, 12)}.json`;
+  }
+
+  function apiBaseUrl() {
+    const custom = typeof window.__GH_SYNC_API_BASE === "string" ? window.__GH_SYNC_API_BASE.trim() : "";
+    return (custom || "https://api.github.com").replace(/\/+$/, "");
+  }
+
+  async function ghRequest(cfg, apiPath, { method = "GET", body = null, timeoutMs = 12000, retries = 2 } = {}) {
+    const url = `${apiBaseUrl()}${apiPath}`;
+    let lastErr = null;
+    for (let attempt = 0; attempt <= retries; attempt++) {
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+      try {
+        const headers = {
+          Accept: "application/vnd.github+json",
+          Authorization: `Bearer ${cfg.token}`,
+          "X-GitHub-Api-Version": "2022-11-28",
+        };
+        if (body !== null) headers["Content-Type"] = "application/json";
+        const resp = await fetch(url, {
+          method,
+          headers,
+          body: body !== null ? JSON.stringify(body) : undefined,
+          cache: "no-store",
+          signal: ctrl.signal,
+        });
+        clearTimeout(timer);
+        if (resp.status >= 500 && attempt < retries) {
+          await new Promise(r => setTimeout(r, 450 * (attempt + 1)));
+          continue;
+        }
+        let data = null;
+        try { data = await resp.json(); } catch {}
+        return { ok: resp.ok, status: resp.status, data };
+      } catch (err) {
+        clearTimeout(timer);
+        lastErr = err;
+        if (attempt < retries) {
+          await new Promise(r => setTimeout(r, 450 * (attempt + 1)));
+          continue;
+        }
+      }
+    }
+    return { ok: false, status: 0, error: lastErr?.name === "AbortError" ? "连接 GitHub 超时" : "无法连接 GitHub（请检查网络）" };
+  }
+
+  function explainGhError(res) {
+    if (!res) return "未知网络错误";
+    if (res.error) return res.error;
+    if (res.status === 401) return "GitHub 令牌无效或已过期，请重新生成令牌";
+    if (res.status === 403) return "令牌权限不足，请确认已勾选该仓库的 Contents 读写权限";
+    if (res.status === 404) return "未找到该仓库，请检查「用户名/仓库名」是否正确";
+    if (res.status === 409) return "云端文件刚被另一台设备更新，请重试同步";
+    if (res.status === 422) return "请求参数校验失败，请检查仓库分支名";
+    return res.data?.message || `GitHub 返回异常（HTTP ${res.status}）`;
+  }
+
+  async function readRepoJson(cfg, filePath) {
+    const encodedPath = filePath.split("/").map(encodeURIComponent).join("/");
+    const res = await ghRequest(cfg, `/repos/${encodeURIComponent(cfg.owner)}/${encodeURIComponent(cfg.repo)}/contents/${encodedPath}?ref=${encodeURIComponent(cfg.branch || "main")}`);
+    if (res.status === 404) return { ok: true, missing: true, sha: "", data: null };
+    if (!res.ok) return { ok: false, status: res.status, error: explainGhError(res) };
+    try {
+      const text = base64ToUtf8(res.data?.content || "");
+      return { ok: true, missing: false, sha: String(res.data?.sha || ""), data: JSON.parse(text) };
+    } catch {
+      return { ok: false, status: 500, error: `解析云端文件 ${filePath} 失败` };
+    }
+  }
+
+  async function writeRepoJson(cfg, filePath, obj, sha = "", message = "Sync from ShiyeBiji") {
+    const encodedPath = filePath.split("/").map(encodeURIComponent).join("/");
+    const payload = {
+      message,
+      content: utf8ToBase64(JSON.stringify(obj)),
+      branch: cfg.branch || "main",
+    };
+    if (sha) payload.sha = sha;
+    const res = await ghRequest(cfg, `/repos/${encodeURIComponent(cfg.owner)}/${encodeURIComponent(cfg.repo)}/contents/${encodedPath}`, {
+      method: "PUT",
+      body: payload,
+      retries: 1,
+    });
+    if (!res.ok) return { ok: false, status: res.status, error: explainGhError(res) };
+    return { ok: true, sha: String(res.data?.content?.sha || "") };
+  }
+
+  const uploadedMediaSet = new Set();
+  const mediaDataCache = new Map();
+
+  function isDataImageUrl(v) {
+    return typeof v === "string" && /^data:image\/(png|jpeg|jpg|webp|gif);base64,/i.test(v);
+  }
+
+  async function extractAndDedupeMedia(cloneObj) {
+    const foundMedia = new Map();
+    const walk = async node => {
+      if (!node || typeof node !== "object") return;
+      if (Array.isArray(node)) {
+        for (let i = 0; i < node.length; i++) {
+          if (isDataImageUrl(node[i])) {
+            const h = await sha256Hex(node[i]);
+            foundMedia.set(h, node[i]);
+            node[i] = `${MEDIA_REF_PREFIX}${h}`;
+          } else {
+            await walk(node[i]);
+          }
+        }
+        return;
+      }
+      for (const k of Object.keys(node)) {
+        const v = node[k];
+        if (isDataImageUrl(v)) {
+          const h = await sha256Hex(v);
+          foundMedia.set(h, v);
+          node[k] = `${MEDIA_REF_PREFIX}${h}`;
+        } else if (v && typeof v === "object") {
+          await walk(v);
+        }
+      }
+    };
+    await walk(cloneObj);
+    return foundMedia;
+  }
+
+  async function restoreMediaRefs(cfg, cloneObj) {
+    const missingRefs = new Set();
+    const collect = node => {
+      if (!node || typeof node !== "object") return;
+      if (Array.isArray(node)) {
+        for (const item of node) {
+          if (typeof item === "string" && item.startsWith(MEDIA_REF_PREFIX)) missingRefs.add(item.slice(MEDIA_REF_PREFIX.length));
+          else collect(item);
+        }
+        return;
+      }
+      for (const k of Object.keys(node)) {
+        const v = node[k];
+        if (typeof v === "string" && v.startsWith(MEDIA_REF_PREFIX)) missingRefs.add(v.slice(MEDIA_REF_PREFIX.length));
+        else if (v && typeof v === "object") collect(v);
+      }
+    };
+    collect(cloneObj);
+
+    for (const h of missingRefs) {
+      if (mediaDataCache.has(h)) continue;
+      const got = await readRepoJson(cfg, `media/${h}.json`);
+      if (got.ok && !got.missing && isDataImageUrl(got.data?.dataUrl)) {
+        mediaDataCache.set(h, got.data.dataUrl);
+        uploadedMediaSet.add(h);
+      }
+    }
+
+    const replace = node => {
+      if (!node || typeof node !== "object") return;
+      if (Array.isArray(node)) {
+        for (let i = 0; i < node.length; i++) {
+          if (typeof node[i] === "string" && node[i].startsWith(MEDIA_REF_PREFIX)) {
+            const h = node[i].slice(MEDIA_REF_PREFIX.length);
+            if (mediaDataCache.has(h)) node[i] = mediaDataCache.get(h);
+          } else {
+            replace(node[i]);
+          }
+        }
+        return;
+      }
+      for (const k of Object.keys(node)) {
+        const v = node[k];
+        if (typeof v === "string" && v.startsWith(MEDIA_REF_PREFIX)) {
+          const h = v.slice(MEDIA_REF_PREFIX.length);
+          if (mediaDataCache.has(h)) node[k] = mediaDataCache.get(h);
+        } else if (v && typeof v === "object") {
+          replace(v);
+        }
+      }
+    };
+    replace(cloneObj);
+  }
+
+  async function ensureMediaUploaded(cfg, mediaMap) {
+    for (const [h, dataUrl] of mediaMap.entries()) {
+      mediaDataCache.set(h, dataUrl);
+      if (uploadedMediaSet.has(h)) continue;
+      const approxBytes = Math.ceil(dataUrl.length * 0.75);
+      if (approxBytes > MAX_MEDIA_BYTES) {
+        throw new Error(`单张配图超过 10 MB 限制，请压缩图片后再同步`);
+      }
+      const exists = await readRepoJson(cfg, `media/${h}.json`);
+      if (exists.ok && !exists.missing) {
+        uploadedMediaSet.add(h);
+        continue;
+      }
+      const put = await writeRepoJson(cfg, `media/${h}.json`, { sha256: h, dataUrl }, "", `Upload media ${h.slice(0, 10)}`);
+      if (!put.ok && put.status !== 422 && put.status !== 409) {
+        throw new Error(`上传配图失败：${put.error}`);
+      }
+      uploadedMediaSet.add(h);
+    }
+  }
+
+  async function prepareBoardPayload(board) {
+    if (window.MediaStore?.hydrateState) {
+      try { await window.MediaStore.hydrateState({ boards: [board], assets: [] }); } catch {}
+    }
+    const clean = structuredClone(board);
+    delete clean.camera;
+    for (const n of clean.notes || []) {
+      delete n._renderedWidth;
+      delete n._renderedHeight;
+    }
+    const mediaMap = await extractAndDedupeMedia(clean);
+    const hashObj = structuredClone(clean);
+    delete hashObj.updated;
+    const hash = await sha256Hex(JSON.stringify(hashObj));
+    const stats = typeof countBoardStats === "function" ? countBoardStats(board) : { noteCount: (board.notes || []).length, charCount: 0 };
+    return { clean, mediaMap, hash, stats };
+  }
+
+  async function prepareAssetsPayload(assetsList) {
+    if (window.MediaStore?.hydrateState) {
+      try { await window.MediaStore.hydrateState({ boards: [], assets: assetsList }); } catch {}
+    }
+    const clean = structuredClone(Array.isArray(assetsList) ? assetsList : []);
+    const mediaMap = await extractAndDedupeMedia(clean);
+    const itemHashes = {};
+    for (const a of clean) {
+      if (!a?.id) continue;
+      const copy = structuredClone(a);
+      delete copy.updated;
+      itemHashes[a.id] = await sha256Hex(JSON.stringify(copy));
+    }
+    const sortedForHash = clean.slice().sort((a, b) => String(a.id || "").localeCompare(String(b.id || ""))).map(a => {
+      const c = structuredClone(a);
+      delete c.updated;
+      return c;
+    });
+    const hash = await sha256Hex(JSON.stringify(sortedForHash));
+    return { clean, mediaMap, hash, itemHashes };
+  }
+
+  let syncInFlight = false;
+  let syncPending = false;
+  let autoPushTimer = 0;
+  let lastAutoCheckAt = 0;
+  let pendingConflicts = [];
+  let hasLocalUnsyncedHint = false;
+
+  function isEnabled() {
+    return loadConfig().enabled;
+  }
+
+  function getStatusSummary() {
+    const cfg = loadConfig();
+    if (!cfg.enabled) return { state: "disabled", cfg, conflicts: 0 };
+    if (pendingConflicts.length > 0) return { state: "conflict", cfg, conflicts: pendingConflicts.length };
+    if (cfg.lastError) return { state: "error", cfg, conflicts: 0 };
+    if (syncInFlight || hasLocalUnsyncedHint) return { state: "pending", cfg, conflicts: 0 };
+    return { state: "synced", cfg, conflicts: 0 };
+  }
+
+  function syncSidebarButton(localCloudInspection = null) {
+    const homeBtn = $("home-sync-btn");
+    if (!homeBtn) return;
+    homeBtn.hidden = false;
+    const gh = getStatusSummary();
+    const localInsp = localCloudInspection || window.CloudSync?.getLastInspection?.() || null;
+    const localEnabled = Boolean(localInsp?.config?.enabled);
+
+    if (gh.state !== "disabled") {
+      homeBtn.dataset.syncState = gh.state;
+      const repoLabel = `${gh.cfg.owner}/${gh.cfg.repo}`;
+      if (gh.state === "conflict") {
+        homeBtn.title = `GitHub 跨端同步有 ${gh.conflicts} 处冲突 · 点击处理`;
+      } else if (gh.state === "error") {
+        homeBtn.title = `GitHub 同步暂未完成：${gh.cfg.lastError}（点击重试）`;
+      } else if (gh.state === "pending") {
+        homeBtn.title = syncInFlight ? `正在同步至 GitHub（${repoLabel}）…` : `有待同步的改动 · 点击立即同步至 GitHub`;
+      } else {
+        homeBtn.title = `GitHub 跨端已同步（${repoLabel}）\n上次同步：${formatDesktopTime(gh.cfg.lastSyncAt)}`;
+      }
+      return;
+    }
+
+    if (localEnabled) {
+      const st = localInsp.overallStatus || "synced";
+      homeBtn.dataset.syncState = st;
+      homeBtn.title = `本地网盘同步（${localInsp.config.providerName || "已开启"}）`;
+      return;
+    }
+
+    homeBtn.dataset.syncState = "disabled";
+    homeBtn.title = "云同步中心（未开启 · 点击配置 GitHub 手机+电脑跨端同步）";
+  }
+
+  async function testConnection(candidateCfg) {
+    const cfg = {
+      owner: String(candidateCfg?.owner || "").trim(),
+      repo: String(candidateCfg?.repo || "").trim(),
+      branch: String(candidateCfg?.branch || "main").trim() || "main",
+      token: String(candidateCfg?.token || "").trim(),
+      deviceName: String(candidateCfg?.deviceName || detectDefaultDeviceName()).trim() || detectDefaultDeviceName(),
+    };
+    if (!cfg.owner || !cfg.repo) return { ok: false, error: "请填写有效的「用户名/仓库名」" };
+    if (!cfg.token) return { ok: false, error: "请粘贴 GitHub 精细权限令牌（Token）" };
+
+    const repoRes = await ghRequest(cfg, `/repos/${encodeURIComponent(cfg.owner)}/${encodeURIComponent(cfg.repo)}`, { retries: 1 });
+    if (!repoRes.ok) return { ok: false, error: explainGhError(repoRes) };
+    if (repoRes.data?.private === false) {
+      return {
+        ok: false,
+        isPublicRepo: true,
+        error: "检测到该仓库当前为公开仓库（Public），任何人都能看到你的笔记！请先在 GitHub 仓库 Settings 中改为私有（Private）后再连接。",
+      };
+    }
+    const defaultBranch = String(repoRes.data?.default_branch || cfg.branch || "main");
+    cfg.branch = defaultBranch;
+
+    // Verify read/write access by reading index.json (and initializing if repo is brand new)
+    const idx = await readRepoJson(cfg, "index.json");
+    if (!idx.ok) return { ok: false, error: idx.error };
+    if (idx.missing) {
+      const initIdx = { version: 1, updatedAt: Date.now(), updatedBy: cfg.deviceName, boards: {}, assets: null };
+      const initPut = await writeRepoJson(cfg, "index.json", initIdx, "", "Initialize ShiyeBiji cloud sync");
+      if (!initPut.ok) return { ok: false, error: `仓库可读取但无法写入：${initPut.error}` };
+    }
+    return { ok: true, branch: defaultBranch, private: true };
+  }
+
+  function applyRemoteBoardLocally(remoteBoard) {
+    const norm = normalizeWorkspaceState({ boards: [remoteBoard], recent: [], trash: [], assets: [] }).boards[0];
+    if (!norm) return null;
+    const idx = state.boards.findIndex(b => b.id === norm.id);
+    if (idx >= 0) {
+      norm.camera = state.boards[idx].camera || norm.camera;
+      norm.favorite = Boolean(state.boards[idx].favorite);
+      norm.syncEnabled = state.boards[idx].syncEnabled !== false;
+      state.boards[idx] = norm;
+    } else {
+      state.boards.unshift(norm);
+    }
+    if (active?.id === norm.id) {
+      active = norm;
+      if (typeof resetCanvasSession === "function") resetCanvasSession();
+      if (!$("editor").hidden) {
+        $("board-title").textContent = active.title;
+        $("paper").value = active.paper;
+        renderEditor();
+      } else if (!$("export-page").hidden) {
+        prepareExportPageDom();
+      }
+    }
+    boardDirtyFormal.delete(norm.id);
+    boardLastContentSig.set(norm.id, computeBoardContentSig(norm));
+    return norm;
+  }
+
+  async function saveIndexWithRetry(cfg, mutator, baselines) {
+    for (let tries = 0; tries < 3; tries++) {
+      const cur = await readRepoJson(cfg, "index.json");
+      if (!cur.ok) return cur;
+      const baseObj = cur.missing || !cur.data || typeof cur.data !== "object"
+        ? { version: 1, updatedAt: Date.now(), updatedBy: cfg.deviceName, boards: {}, assets: null }
+        : structuredClone(cur.data);
+      if (!baseObj.boards || typeof baseObj.boards !== "object") baseObj.boards = {};
+      mutator(baseObj);
+      baseObj.updatedAt = Date.now();
+      baseObj.updatedBy = cfg.deviceName;
+      const put = await writeRepoJson(cfg, "index.json", baseObj, cur.sha || "", `Update index from ${cfg.deviceName}`);
+      if (put.ok) {
+        baselines.indexSha = put.sha;
+        return { ok: true, index: baseObj, sha: put.sha };
+      }
+      if (put.status !== 409) return put;
+    }
+    return { ok: false, error: "云端目录并发更新繁忙，请稍后重试" };
+  }
+
+  async function pushBoardToRepo(cfg, board, baselines, { force = false } = {}) {
+    const { clean, mediaMap, hash, stats } = await prepareBoardPayload(board);
+    await ensureMediaUploaded(cfg, mediaMap);
+    const fileName = await safeBoardFileName(board.id);
+    const repoPath = `boards/${fileName}`;
+    const existing = await readRepoJson(cfg, repoPath);
+    if (!existing.ok) return { ok: false, error: existing.error };
+
+    const remoteHash = existing.missing ? "" : String(existing.data?.hash || "");
+    const baseEntry = baselines.boards[board.id] || null;
+    const baseHash = baseEntry?.baseHash || "";
+
+    if (!force && !existing.missing && remoteHash && remoteHash !== hash && remoteHash !== baseHash) {
+      const remoteBoard = existing.data?.board;
+      return {
+        ok: false,
+        status: "conflict",
+        conflict: {
+          kind: "board",
+          boardId: board.id,
+          title: board.title || remoteBoard?.title || "未命名画布",
+          localBoard: board,
+          localHash: hash,
+          localStats: stats,
+          localUpdated: board.updated || Date.now(),
+          localDevice: cfg.deviceName,
+          remoteBoard,
+          remoteHash,
+          remoteSha: existing.sha,
+          remotePath: repoPath,
+          remoteMeta: existing.data?.meta || {},
+        },
+      };
+    }
+
+    const meta = {
+      id: board.id,
+      title: board.title || "未命名画布",
+      file: fileName,
+      hash,
+      updatedAt: board.updated || Date.now(),
+      updatedBy: cfg.deviceName,
+      noteCount: stats.noteCount,
+      charCount: stats.charCount,
+    };
+    const put = await writeRepoJson(
+      cfg,
+      repoPath,
+      { version: 1, hash, meta, board: clean },
+      existing.sha || "",
+      `Sync board "${meta.title}" from ${cfg.deviceName}`
+    );
+    if (!put.ok) return { ok: false, error: put.error };
+    baselines.boards[board.id] = { baseHash: hash, remoteSha: put.sha, syncedAt: Date.now() };
+    return { ok: true, status: "pushed", meta, hash };
+  }
+
+  async function pushSingleBoard(board, { force = false, interactive = true } = {}) {
+    const cfg = loadConfig();
+    if (!cfg.enabled) return { ok: false, error: "GitHub 跨端同步未开启" };
+    if (!board) return { ok: false, error: "画布无效" };
+    if (syncInFlight) return { ok: false, error: "正在同步中，请稍候" };
+    syncInFlight = true;
+    syncSidebarButton();
+    try {
+      const baselines = loadBaselines();
+      const res = await pushBoardToRepo(cfg, board, baselines, { force });
+      if (res.status === "conflict") {
+        pendingConflicts = [res.conflict];
+        saveConfig({ lastError: "" });
+        if (interactive) openConflictDialog(pendingConflicts);
+        return { ok: false, status: "conflict", conflict: res.conflict };
+      }
+      if (!res.ok) {
+        saveConfig({ lastError: res.error || "同步失败" });
+        return res;
+      }
+      const idxRes = await saveIndexWithRetry(cfg, idx => { idx.boards[board.id] = res.meta; }, baselines);
+      if (!idxRes.ok) {
+        saveConfig({ lastError: idxRes.error || "更新云端目录失败" });
+        return idxRes;
+      }
+      saveBaselines(baselines);
+      hasLocalUnsyncedHint = false;
+      saveConfig({ lastSyncAt: Date.now(), lastError: "" });
+      return { ok: true, status: "pushed" };
+    } catch (err) {
+      const msg = String(err?.message || err || "同步失败");
+      saveConfig({ lastError: msg });
+      return { ok: false, error: msg };
+    } finally {
+      syncInFlight = false;
+      syncSidebarButton();
+    }
+  }
+
+  async function syncAll({ interactive = true, silentUpToDate = false } = {}) {
+    const cfg = loadConfig();
+    if (!cfg.enabled) return { ok: false, disabled: true };
+    if (typeof navigator !== "undefined" && navigator.onLine === false) {
+      hasLocalUnsyncedHint = true;
+      syncSidebarButton();
+      return { ok: false, offline: true, error: "当前处于离线状态，联网后将自动同步" };
+    }
+    if (syncInFlight) { syncPending = true; return { ok: true, busy: true }; }
+    syncInFlight = true;
+    syncSidebarButton();
+    try {
+      const baselines = loadBaselines();
+      const idxRead = await readRepoJson(cfg, "index.json");
+      if (!idxRead.ok) {
+        saveConfig({ lastError: idxRead.error });
+        if (interactive && !silentUpToDate) showToast(`GitHub 同步失败：${idxRead.error}`, "error");
+        return { ok: false, error: idxRead.error };
+      }
+      const remoteIndex = idxRead.missing || !idxRead.data || typeof idxRead.data !== "object"
+        ? { version: 1, boards: {}, assets: null }
+        : idxRead.data;
+      if (!remoteIndex.boards || typeof remoteIndex.boards !== "object") remoteIndex.boards = {};
+
+      const conflicts = [];
+      const pushedBoardMetas = {};
+      let pulledCount = 0;
+      let pushedCount = 0;
+      let stateChangedLocally = false;
+
+      // 1. Sync every board (3-way baseline comparison)
+      const localMap = new Map();
+      for (const b of state.boards || []) {
+        if (b && b.syncEnabled !== false) localMap.set(b.id, b);
+      }
+      const allBoardIds = new Set([...localMap.keys(), ...Object.keys(remoteIndex.boards)]);
+
+      for (const bid of allBoardIds) {
+        const localBoard = localMap.get(bid) || null;
+        const remoteMeta = remoteIndex.boards[bid] || null;
+        const baseHash = baselines.boards[bid]?.baseHash || "";
+
+        if (localBoard && !remoteMeta) {
+          // Local-only board -> push to GitHub
+          const pRes = await pushBoardToRepo(cfg, localBoard, baselines, { force: true });
+          if (pRes.ok) {
+            pushedBoardMetas[bid] = pRes.meta;
+            pushedCount++;
+          }
+          continue;
+        }
+
+        if (!localBoard && remoteMeta) {
+          // Cloud-only board -> pull locally (skip if user intentionally moved to trash? Only pull if not in local trash!)
+          const inLocalTrash = (state.trash || []).some(t => t?.id === bid);
+          if (inLocalTrash) continue;
+          const fileName = remoteMeta.file || await safeBoardFileName(bid);
+          const got = await readRepoJson(cfg, `boards/${fileName}`);
+          if (got.ok && !got.missing && got.data?.board) {
+            const incoming = structuredClone(got.data.board);
+            await restoreMediaRefs(cfg, incoming);
+            applyRemoteBoardLocally(incoming);
+            baselines.boards[bid] = { baseHash: String(got.data.hash || remoteMeta.hash || ""), remoteSha: got.sha, syncedAt: Date.now() };
+            pulledCount++;
+            stateChangedLocally = true;
+          }
+          continue;
+        }
+
+        if (localBoard && remoteMeta) {
+          const { hash: localHash, stats: localStats } = await prepareBoardPayload(localBoard);
+          const remoteHash = String(remoteMeta.hash || "");
+          if (localHash === remoteHash) {
+            baselines.boards[bid] = { baseHash: localHash, remoteSha: baselines.boards[bid]?.remoteSha || "", syncedAt: Date.now() };
+            continue;
+          }
+          const localChanged = !baseHash || localHash !== baseHash;
+          const remoteChanged = !baseHash || remoteHash !== baseHash;
+
+          if (localChanged && !remoteChanged) {
+            const pRes = await pushBoardToRepo(cfg, localBoard, baselines, { force: false });
+            if (pRes.status === "conflict") conflicts.push(pRes.conflict);
+            else if (pRes.ok) {
+              pushedBoardMetas[bid] = pRes.meta;
+              pushedCount++;
+            }
+          } else if (!localChanged && remoteChanged) {
+            const fileName = remoteMeta.file || await safeBoardFileName(bid);
+            const got = await readRepoJson(cfg, `boards/${fileName}`);
+            if (got.ok && !got.missing && got.data?.board) {
+              if (boardDirtyFormal.has(bid)) {
+                await window.BoardAutoBackup?.saveNow?.(localBoard, "GitHub 同步覆盖前备份", true).catch(() => {});
+              }
+              const incoming = structuredClone(got.data.board);
+              await restoreMediaRefs(cfg, incoming);
+              applyRemoteBoardLocally(incoming);
+              baselines.boards[bid] = { baseHash: String(got.data.hash || remoteHash), remoteSha: got.sha, syncedAt: Date.now() };
+              pulledCount++;
+              stateChangedLocally = true;
+            }
+          } else {
+            // Both sides changed since last baseline (or first-time merge with differing content) -> conflict!
+            const fileName = remoteMeta.file || await safeBoardFileName(bid);
+            const got = await readRepoJson(cfg, `boards/${fileName}`);
+            if (got.ok && !got.missing && got.data?.board) {
+              conflicts.push({
+                kind: "board",
+                boardId: bid,
+                title: localBoard.title || remoteMeta.title || "未命名画布",
+                localBoard,
+                localHash,
+                localStats,
+                localUpdated: localBoard.updated || Date.now(),
+                localDevice: cfg.deviceName,
+                remoteBoard: got.data.board,
+                remoteHash: String(got.data.hash || remoteHash),
+                remoteSha: got.sha,
+                remotePath: `boards/${fileName}`,
+                remoteMeta: got.data.meta || remoteMeta,
+              });
+            }
+          }
+        }
+      }
+
+      // 2. Sync Global Assets (smart per-asset-ID 3-way auto-merge!)
+      let pushedAssetsMeta = null;
+      const localAssetsPrep = await prepareAssetsPayload(state.assets || []);
+      const remoteAssetsMeta = remoteIndex.assets || null;
+      const remoteAssetsHash = String(remoteAssetsMeta?.hash || "");
+      const baseAssetsHash = baselines.assets?.baseHash || "";
+
+      if (!remoteAssetsMeta && (state.assets || []).length > 0) {
+        await ensureMediaUploaded(cfg, localAssetsPrep.mediaMap);
+        const put = await writeRepoJson(cfg, "assets.json", {
+          version: 1,
+          hash: localAssetsPrep.hash,
+          updatedAt: Date.now(),
+          updatedBy: cfg.deviceName,
+          assets: localAssetsPrep.clean,
+        }, "", `Upload assets from ${cfg.deviceName}`);
+        if (put.ok) {
+          pushedAssetsMeta = { hash: localAssetsPrep.hash, count: localAssetsPrep.clean.length, updatedAt: Date.now(), updatedBy: cfg.deviceName };
+          baselines.assets = { baseHash: localAssetsPrep.hash, remoteSha: put.sha, itemHashes: localAssetsPrep.itemHashes, syncedAt: Date.now() };
+          pushedCount++;
+        }
+      } else if (remoteAssetsMeta && localAssetsPrep.hash !== remoteAssetsHash) {
+        const localChanged = !baseAssetsHash || localAssetsPrep.hash !== baseAssetsHash;
+        const remoteChanged = !baseAssetsHash || remoteAssetsHash !== baseAssetsHash;
+
+        if (localChanged && !remoteChanged) {
+          await ensureMediaUploaded(cfg, localAssetsPrep.mediaMap);
+          const curRemote = await readRepoJson(cfg, "assets.json");
+          const put = await writeRepoJson(cfg, "assets.json", {
+            version: 1,
+            hash: localAssetsPrep.hash,
+            updatedAt: Date.now(),
+            updatedBy: cfg.deviceName,
+            assets: localAssetsPrep.clean,
+          }, curRemote.sha || "", `Update assets from ${cfg.deviceName}`);
+          if (put.ok) {
+            pushedAssetsMeta = { hash: localAssetsPrep.hash, count: localAssetsPrep.clean.length, updatedAt: Date.now(), updatedBy: cfg.deviceName };
+            baselines.assets = { baseHash: localAssetsPrep.hash, remoteSha: put.sha, itemHashes: localAssetsPrep.itemHashes, syncedAt: Date.now() };
+            pushedCount++;
+          }
+        } else if (!localChanged && remoteChanged) {
+          const got = await readRepoJson(cfg, "assets.json");
+          if (got.ok && !got.missing && Array.isArray(got.data?.assets)) {
+            const incomingAssets = structuredClone(got.data.assets);
+            await restoreMediaRefs(cfg, incomingAssets);
+            state.assets = normalizeWorkspaceState({ boards: [], recent: [], trash: [], assets: incomingAssets }).assets;
+            const postPrep = await prepareAssetsPayload(state.assets);
+            baselines.assets = { baseHash: postPrep.hash, remoteSha: got.sha, itemHashes: postPrep.itemHashes, syncedAt: Date.now() };
+            pulledCount++;
+            stateChangedLocally = true;
+          }
+        } else {
+          // Both sides edited assets -> perform per-item 3-way auto-merge!
+          const got = await readRepoJson(cfg, "assets.json");
+          if (got.ok && !got.missing && Array.isArray(got.data?.assets)) {
+            const remoteRawList = structuredClone(got.data.assets);
+            const remoteById = new Map();
+            const remoteItemHashes = {};
+            for (const a of remoteRawList) {
+              if (!a?.id) continue;
+              remoteById.set(a.id, a);
+              const copy = structuredClone(a);
+              delete copy.updated;
+              remoteItemHashes[a.id] = await sha256Hex(JSON.stringify(copy));
+            }
+            const localById = new Map((localAssetsPrep.clean || []).map(a => [a.id, a]));
+            const baseItemHashes = baselines.assets?.itemHashes || {};
+            const allIds = new Set([...localById.keys(), ...remoteById.keys()]);
+            const merged = [];
+            const assetConflicts = [];
+
+            for (const aid of allIds) {
+              const lItem = localById.get(aid) || null;
+              const rItem = remoteById.get(aid) || null;
+              const lHash = localAssetsPrep.itemHashes[aid] || "";
+              const rHash = remoteItemHashes[aid] || "";
+              const bHash = baseItemHashes[aid] || "";
+
+              if (lItem && !rItem) {
+                // Only local has it: if it existed in baseline, remote deleted it; else local added it
+                if (!bHash) merged.push(lItem);
+              } else if (!lItem && rItem) {
+                if (!bHash) merged.push(rItem);
+              } else if (lItem && rItem) {
+                if (lHash === rHash) {
+                  merged.push(lItem);
+                } else if (bHash && lHash === bHash) {
+                  merged.push(rItem);
+                } else if (bHash && rHash === bHash) {
+                  merged.push(lItem);
+                } else {
+                  assetConflicts.push({
+                    kind: "asset",
+                    assetId: aid,
+                    title: lItem.name || rItem.name || "未命名资产",
+                    localAsset: lItem,
+                    remoteAsset: rItem,
+                    localDevice: cfg.deviceName,
+                    remoteDevice: got.data?.updatedBy || remoteAssetsMeta.updatedBy || "另一设备",
+                    remoteUpdatedAt: got.data?.updatedAt || remoteAssetsMeta.updatedAt || Date.now(),
+                    remoteSha: got.sha,
+                  });
+                  merged.push(lItem);
+                }
+              }
+            }
+
+            if (assetConflicts.length > 0) {
+              conflicts.push(...assetConflicts);
+            } else {
+              // Auto-merge succeeded with zero conflicts!
+              const hydratedMerged = structuredClone(merged);
+              await restoreMediaRefs(cfg, hydratedMerged);
+              state.assets = normalizeWorkspaceState({ boards: [], recent: [], trash: [], assets: hydratedMerged }).assets;
+              const finalPrep = await prepareAssetsPayload(state.assets);
+              await ensureMediaUploaded(cfg, finalPrep.mediaMap);
+              const put = await writeRepoJson(cfg, "assets.json", {
+                version: 1,
+                hash: finalPrep.hash,
+                updatedAt: Date.now(),
+                updatedBy: cfg.deviceName,
+                assets: finalPrep.clean,
+              }, got.sha || "", `Merge assets from ${cfg.deviceName}`);
+              if (put.ok) {
+                pushedAssetsMeta = { hash: finalPrep.hash, count: finalPrep.clean.length, updatedAt: Date.now(), updatedBy: cfg.deviceName };
+                baselines.assets = { baseHash: finalPrep.hash, remoteSha: put.sha, itemHashes: finalPrep.itemHashes, syncedAt: Date.now() };
+                pulledCount++;
+                pushedCount++;
+                stateChangedLocally = true;
+              }
+            }
+          }
+        }
+      }
+
+      // 3. Persist updated index.json if anything was pushed
+      if (Object.keys(pushedBoardMetas).length > 0 || pushedAssetsMeta) {
+        const idxPut = await saveIndexWithRetry(cfg, idx => {
+          for (const [k, v] of Object.entries(pushedBoardMetas)) idx.boards[k] = v;
+          if (pushedAssetsMeta) idx.assets = pushedAssetsMeta;
+        }, baselines);
+        if (!idxPut.ok) {
+          saveConfig({ lastError: idxPut.error });
+          return { ok: false, error: idxPut.error };
+        }
+      }
+
+      saveBaselines(baselines);
+      if (stateChangedLocally) {
+        commitSaveNow({ nonContent: true });
+        if (!$("home").hidden) renderHome();
+        if (!$("assets-page").hidden && typeof renderAssetsPage === "function") renderAssetsPage();
+        if (typeof renderAssetDock === "function") renderAssetDock();
+        window.MediaStore?.hydrateState?.(state, () => refreshHydratedMediaUI());
+        window.CloudSync?.refreshStatus?.({ rerenderHome: false });
+      }
+
+      pendingConflicts = conflicts;
+      hasLocalUnsyncedHint = conflicts.length > 0;
+      saveConfig({ lastSyncAt: Date.now(), lastError: "" });
+
+      if (conflicts.length > 0) {
+        if (interactive) openConflictDialog(conflicts);
+        else showToast(`GitHub 同步检测到 ${conflicts.length} 处冲突，请点左下角云朵处理`, "error");
+        return { ok: true, pushedCount, pulledCount, conflicts };
+      }
+
+      if (pulledCount > 0 || pushedCount > 0) {
+        const parts = [];
+        if (pulledCount) parts.push(`拉取 ${pulledCount} 项`);
+        if (pushedCount) parts.push(`上传 ${pushedCount} 项`);
+        showToast(`GitHub 跨端同步完成（${parts.join("，")}）`);
+      } else if (interactive && !silentUpToDate) {
+        showToast("所有画布与资产库均已是最新状态");
+      }
+      return { ok: true, pushedCount, pulledCount, conflicts: [] };
+    } catch (err) {
+      const msg = String(err?.message || err || "同步失败");
+      saveConfig({ lastError: msg });
+      if (interactive && !silentUpToDate) showToast(`GitHub 同步失败：${msg}`, "error");
+      return { ok: false, error: msg };
+    } finally {
+      syncInFlight = false;
+      syncSidebarButton();
+      if (syncPending) {
+        syncPending = false;
+        setTimeout(() => { syncAll({ interactive: false, silentUpToDate: true }); }, 1500);
+      }
+    }
+  }
+
+  async function resolveConflictItem(item, choice) {
+    const cfg = loadConfig();
+    const baselines = loadBaselines();
+
+    if (item.kind === "board") {
+      if (choice === "local") {
+        const res = await pushBoardToRepo(cfg, item.localBoard, baselines, { force: true });
+        if (!res.ok) throw new Error(res.error);
+        const idxRes = await saveIndexWithRetry(cfg, idx => { idx.boards[item.boardId] = res.meta; }, baselines);
+        if (!idxRes.ok) throw new Error(idxRes.error);
+      } else if (choice === "remote") {
+        await window.BoardAutoBackup?.saveNow?.(item.localBoard, "冲突采用云端前备份", true).catch(() => {});
+        const incoming = structuredClone(item.remoteBoard);
+        await restoreMediaRefs(cfg, incoming);
+        applyRemoteBoardLocally(incoming);
+        baselines.boards[item.boardId] = { baseHash: item.remoteHash, remoteSha: item.remoteSha, syncedAt: Date.now() };
+      } else if (choice === "both") {
+        // Keep remote as the original board ID, save local version as a brand-new conflict copy & push it!
+        const copy = structuredClone(item.localBoard);
+        copy.id = createId();
+        copy.title = `${item.title} · ${cfg.deviceName}冲突副本`;
+        copy.updated = Date.now();
+        state.boards.unshift(copy);
+
+        const incoming = structuredClone(item.remoteBoard);
+        await restoreMediaRefs(cfg, incoming);
+        applyRemoteBoardLocally(incoming);
+        baselines.boards[item.boardId] = { baseHash: item.remoteHash, remoteSha: item.remoteSha, syncedAt: Date.now() };
+
+        const copyPush = await pushBoardToRepo(cfg, copy, baselines, { force: true });
+        if (copyPush.ok) {
+          await saveIndexWithRetry(cfg, idx => { idx.boards[copy.id] = copyPush.meta; }, baselines);
+        }
+      }
+    } else if (item.kind === "asset") {
+      const idx = (state.assets || []).findIndex(a => a.id === item.assetId);
+      if (choice === "remote") {
+        const incoming = structuredClone(item.remoteAsset);
+        await restoreMediaRefs(cfg, incoming);
+        if (idx >= 0) state.assets[idx] = incoming;
+        else state.assets.push(incoming);
+      } else if (choice === "both") {
+        const copy = structuredClone(item.localAsset);
+        copy.id = createId();
+        copy.name = `${item.title}（${cfg.deviceName}副本）`;
+        const incoming = structuredClone(item.remoteAsset);
+        await restoreMediaRefs(cfg, incoming);
+        if (idx >= 0) state.assets[idx] = incoming;
+        else state.assets.push(incoming);
+        state.assets.push(copy);
+      }
+      // Push resolved assets list
+      const prep = await prepareAssetsPayload(state.assets || []);
+      await ensureMediaUploaded(cfg, prep.mediaMap);
+      const curRemote = await readRepoJson(cfg, "assets.json");
+      const put = await writeRepoJson(cfg, "assets.json", {
+        version: 1,
+        hash: prep.hash,
+        updatedAt: Date.now(),
+        updatedBy: cfg.deviceName,
+        assets: prep.clean,
+      }, curRemote.sha || "", `Resolve asset conflict from ${cfg.deviceName}`);
+      if (!put.ok) throw new Error(put.error);
+      baselines.assets = { baseHash: prep.hash, remoteSha: put.sha, itemHashes: prep.itemHashes, syncedAt: Date.now() };
+      await saveIndexWithRetry(cfg, indexObj => {
+        indexObj.assets = { hash: prep.hash, count: prep.clean.length, updatedAt: Date.now(), updatedBy: cfg.deviceName };
+      }, baselines);
+    }
+
+    saveBaselines(baselines);
+    commitSaveNow({ nonContent: true });
+    if (!$("home").hidden) renderHome();
+    if (!$("assets-page").hidden && typeof renderAssetsPage === "function") renderAssetsPage();
+    window.MediaStore?.hydrateState?.(state, () => refreshHydratedMediaUI());
+  }
+
+  function openConflictDialog(conflicts = pendingConflicts) {
+    if (!Array.isArray(conflicts) || !conflicts.length) return;
+    const current = conflicts[0];
+    const remaining = conflicts.slice(1);
+    const wrap = make("div", "gh-conflict-wrap");
+    const kindLabel = current.kind === "asset" ? "创作资产" : "画布";
+    wrap.append(make("p", "prefs-row-desc",
+      `检测到${kindLabel}「${current.title}」在两台设备上均有修改（待处理冲突：共 ${conflicts.length} 项），请选择保留方式：`));
+
+    const compare = make("div", "gh-conflict-compare");
+    const makeSide = (heading, device, timeTs, metaLines) => {
+      const box = make("div", "gh-conflict-card");
+      box.append(make("strong", "", heading));
+      box.append(make("span", "gh-conflict-meta", `来源设备：${device || "本机"}`));
+      box.append(make("span", "gh-conflict-meta", `修改时间：${formatDesktopTime(timeTs)}`));
+      for (const line of metaLines) box.append(make("span", "gh-conflict-meta", line));
+      return box;
+    };
+
+    if (current.kind === "board") {
+      const rm = current.remoteMeta || {};
+      compare.append(
+        makeSide("本机版本", current.localDevice, current.localUpdated, [
+          `纸片：${current.localStats?.noteCount ?? (current.localBoard?.notes?.length || 0)} 张 · 约 ${current.localStats?.charCount ?? 0} 字`,
+        ]),
+        makeSide("GitHub 云端版本", rm.updatedBy || "另一设备", rm.updatedAt || 0, [
+          `纸片：${rm.noteCount ?? (current.remoteBoard?.notes?.length || 0)} 张 · 约 ${rm.charCount ?? 0} 字`,
+        ])
+      );
+    } else {
+      compare.append(
+        makeSide("本机版本", current.localDevice, current.localAsset?.updated || Date.now(), [
+          `正文长度：${String(current.localAsset?.body || "").length} 字`,
+        ]),
+        makeSide("GitHub 云端版本", current.remoteDevice, current.remoteUpdatedAt, [
+          `正文长度：${String(current.remoteAsset?.body || "").length} 字`,
+        ])
+      );
+    }
+    wrap.append(compare);
+
+    const actions = make("div", "gh-conflict-actions");
+    const runChoice = async choice => {
+      for (const b of actions.querySelectorAll("button")) b.disabled = true;
+      try {
+        await resolveConflictItem(current, choice);
+        pendingConflicts = remaining;
+        hasLocalUnsyncedHint = pendingConflicts.length > 0;
+        syncSidebarButton();
+        $("dialog").close();
+        const labelMap = { local: "已保留本机版本并同步至云端", remote: "已采用云端版本（本机旧版已自动留备份）", both: "已保留两份副本并同步" };
+        showToast(labelMap[choice]);
+        if (remaining.length > 0) {
+          setTimeout(() => openConflictDialog(remaining), 120);
+        }
+      } catch (err) {
+        for (const b of actions.querySelectorAll("button")) b.disabled = false;
+        showToast(`处理冲突失败：${err?.message || err}`, "error");
+      }
+    };
+    actions.append(
+      button("保留本机版", () => runChoice("local")),
+      button("采用云端版", () => runChoice("remote")),
+      button("两份都保留（推荐）", () => runChoice("both"), "primary")
+    );
+    wrap.append(actions);
+    showDialog(`解决跨端同步冲突 · ${current.title}`, wrap);
+    $("dialog").classList.add("prefs-dialog");
+  }
+
+  function renderSettingsCardInto(host, onRefresh) {
+    if (!host) return;
+    host.replaceChildren();
+    const cfg = loadConfig();
+    const card = make("section", "desktop-settings-card gh-sync-card");
+    const head = make("div", "desktop-settings-head");
+    const pillClass = cfg.enabled
+      ? (pendingConflicts.length ? "is-warn" : cfg.lastError ? "is-error" : "is-on")
+      : "";
+    const pillText = cfg.enabled
+      ? (pendingConflicts.length ? `${pendingConflicts.length} 处冲突` : cfg.lastError ? "同步待重试" : `已启用 · ${cfg.owner}/${cfg.repo}`)
+      : "未配置";
+    head.append(
+      make("h3", "", "GitHub 私有云跨端同步（电脑 + 手机）"),
+      make("span", `desktop-status-pill ${pillClass}`, pillText)
+    );
+    card.append(head);
+
+    const desc = make("p", "desktop-settings-meta",
+      cfg.enabled
+        ? `设备名「${cfg.deviceName}」· 上次同步：${formatDesktopTime(cfg.lastSyncAt)}。所有画布、配图与全局资产库自动增量同步至你的私人仓库，令牌仅保存在本机。`
+        : "每个用户绑定自己的免费 GitHub 私有仓，即可在 Windows、Mac、iPhone 间离线写作、联网自动同步，冲突时弹窗三选一（0 费用、无需装证书）。"
+    );
+    card.append(desc);
+
+    if (!cfg.enabled) {
+      const guide = make("div", "gh-guide-steps");
+      const openExt = url => {
+        if (window.ShiyeDesktop?.isDesktop) window.open(url, "_blank", "noopener,noreferrer");
+        else window.open(url, "_blank", "noopener,noreferrer");
+      };
+      const s1 = make("div", "gh-guide-step");
+      s1.append(
+        make("span", "gh-step-num", "1"),
+        make("span", "", "在 GitHub 新建一个私有仓（勾选 Private，如 shiyebiji-sync）"),
+        button("去新建私有仓 ↗", () => openExt("https://github.com/new"), "gh-step-link")
+      );
+      const s2 = make("div", "gh-guide-step");
+      s2.append(
+        make("span", "gh-step-num", "2"),
+        make("span", "", "生成精细令牌（Only select repositories 选该仓，Contents 选 Read and write）"),
+        button("去生成令牌 ↗", () => openExt("https://github.com/settings/personal-access-tokens/new"), "gh-step-link")
+      );
+      const s3 = make("div", "gh-guide-step");
+      s3.append(
+        make("span", "gh-step-num", "3"),
+        make("span", "", "在下方粘贴仓库名与令牌（或直接点「粘贴手机配对码」1 秒导入）")
+      );
+      guide.append(s1, s2, s3);
+      card.append(guide);
+    }
+
+    const form = make("div", "gh-sync-form");
+    const repoInp = make("input", "prefs-select");
+    repoInp.id = "gh-sync-repo-input";
+    repoInp.type = "text";
+    repoInp.placeholder = "仓库名（如 YMY59693676/shiyebiji-sync）";
+    repoInp.value = cfg.owner && cfg.repo ? `${cfg.owner}/${cfg.repo}` : "";
+    repoInp.autocomplete = "off";
+    repoInp.spellcheck = false;
+
+    const tokenInp = make("input", "prefs-select");
+    tokenInp.id = "gh-sync-token-input";
+    tokenInp.type = "password";
+    tokenInp.placeholder = cfg.token ? "已保存本机令牌（留空则保持不变，输入新值可替换）" : "粘贴 GitHub 令牌（github_pat_... 或 ghp_...）";
+    tokenInp.autocomplete = "off";
+    tokenInp.spellcheck = false;
+
+    const devInp = make("input", "prefs-select");
+    devInp.id = "gh-sync-device-input";
+    devInp.type = "text";
+    devInp.placeholder = "本机设备名（冲突时用于区分，如 iPhone / 家里电脑）";
+    devInp.value = cfg.deviceName || detectDefaultDeviceName();
+
+    form.append(repoInp, tokenInp, devInp);
+    card.append(form);
+
+    const statusLine = make("p", "gh-sync-status-line", cfg.lastError ? `上次异常：${cfg.lastError}` : "");
+    statusLine.hidden = !cfg.lastError;
+    card.append(statusLine);
+
+    const actions = make("div", "desktop-settings-actions");
+    const saveAndTestBtn = button(cfg.enabled ? "保存并测试连接" : "测试并开启同步", async () => {
+      const parsed = parseRepoSpec(repoInp.value);
+      if (!parsed) {
+        statusLine.textContent = "仓库格式有误，请填「用户名/仓库名」（如 YMY59693676/shiyebiji-sync）";
+        statusLine.hidden = false;
+        return;
+      }
+      const nextToken = tokenInp.value.trim() || cfg.token;
+      if (!nextToken) {
+        statusLine.textContent = "请先粘贴 GitHub 令牌";
+        statusLine.hidden = false;
+        return;
+      }
+      saveAndTestBtn.disabled = true;
+      saveAndTestBtn.textContent = "连接检测中…";
+      statusLine.hidden = true;
+      try {
+        const res = await testConnection({
+          owner: parsed.owner,
+          repo: parsed.repo,
+          branch: cfg.branch || "main",
+          token: nextToken,
+          deviceName: devInp.value.trim() || detectDefaultDeviceName(),
+        });
+        if (!res.ok) {
+          statusLine.textContent = res.error;
+          statusLine.hidden = false;
+          showToast(res.error, "error");
+          return;
+        }
+        saveConfig({
+          enabled: true,
+          owner: parsed.owner,
+          repo: parsed.repo,
+          branch: res.branch || "main",
+          token: nextToken,
+          deviceName: devInp.value.trim() || detectDefaultDeviceName(),
+          lastError: "",
+        });
+        showToast("GitHub 私有仓连接成功，正在执行首次全量同步…");
+        onRefresh?.();
+        await syncAll({ interactive: true, silentUpToDate: false });
+        onRefresh?.();
+      } finally {
+        saveAndTestBtn.disabled = false;
+        saveAndTestBtn.textContent = loadConfig().enabled ? "保存并测试连接" : "测试并开启同步";
+      }
+    }, "primary");
+    actions.append(saveAndTestBtn);
+
+    if (cfg.enabled) {
+      actions.append(button("立即同步", async () => {
+        await syncAll({ interactive: true, silentUpToDate: false });
+        onRefresh?.();
+      }));
+      actions.append(button("复制手机配对码", async () => {
+        const code = makePairingCode();
+        if (!code) return;
+        try {
+          if (window.ShiyeDesktop?.writeClipboardText) window.ShiyeDesktop.writeClipboardText(code);
+          else await navigator.clipboard.writeText(code);
+          showToast("已复制手机配对码（含本机令牌，请仅发给自己并尽快删除消息）");
+        } catch {
+          prompt("请手动复制下方配对码并在手机端粘贴导入：", code);
+        }
+      }));
+      if (pendingConflicts.length > 0) {
+        actions.append(button(`处理 ${pendingConflicts.length} 处冲突`, () => openConflictDialog(pendingConflicts), "danger"));
+      }
+    }
+
+    actions.append(button("粘贴配对码导入", async () => {
+      let raw = "";
+      try { raw = await navigator.clipboard.readText(); } catch {}
+      if (!raw || !raw.trim().startsWith(PAIR_PREFIX)) {
+        raw = prompt("请粘贴电脑端生成的手机配对码（SYB-GH1:...）：", "") || "";
+      }
+      const parsed = parsePairingCode(raw);
+      if (!parsed) {
+        showToast("配对码格式无效，请确认完整复制了 SYB-GH1: 开头的内容", "error");
+        return;
+      }
+      repoInp.value = `${parsed.owner}/${parsed.repo}`;
+      tokenInp.value = parsed.token;
+      const res = await testConnection({ ...parsed, deviceName: devInp.value.trim() || detectDefaultDeviceName() });
+      if (!res.ok) {
+        statusLine.textContent = res.error;
+        statusLine.hidden = false;
+        showToast(res.error, "error");
+        return;
+      }
+      saveConfig({
+        enabled: true,
+        owner: parsed.owner,
+        repo: parsed.repo,
+        branch: res.branch || parsed.branch || "main",
+        token: parsed.token,
+        deviceName: devInp.value.trim() || detectDefaultDeviceName(),
+        lastError: "",
+      });
+      showToast("配对导入成功，正在拉齐全部画布与资产库…");
+      onRefresh?.();
+      await syncAll({ interactive: true, silentUpToDate: false });
+      onRefresh?.();
+    }));
+
+    if (cfg.enabled) {
+      actions.append(button("停用同步", () => {
+        saveConfig({ enabled: false, lastError: "" });
+        pendingConflicts = [];
+        hasLocalUnsyncedHint = false;
+        showToast("已停用 GitHub 跨端同步（本机画布与仓库数据均保留）");
+        onRefresh?.();
+      }, "danger"));
+    }
+
+    card.append(actions);
+    host.append(card);
+  }
+
+  function openDialog() {
+    const cfg = loadConfig();
+    if (!cfg.enabled) {
+      openPreferencesDialog("sync");
+      return;
+    }
+    const wrap = make("div", "gh-center-wrap");
+    const host = make("div", "desktop-settings-wrap");
+    renderSettingsCardInto(host, () => {
+      if ($("dialog")?.open) openDialog();
+    });
+    wrap.append(host);
+
+    const foot = make("div", "prefs-footer");
+    const left = make("div", "desktop-settings-actions");
+    if (window.CloudSync?.isAvailable?.()) {
+      left.append(button("切换至本地网盘同步", () => window.CloudSync.openDialog(false)));
+    }
+    foot.append(left, button("完成", () => $("dialog").close(), "primary"));
+    wrap.append(foot);
+    showDialog("GitHub 跨端同步中心", wrap);
+    $("dialog").classList.add("prefs-dialog");
+  }
+
+  function scheduleAutoPush(delayMs = 5000) {
+    if (!isEnabled()) return;
+    hasLocalUnsyncedHint = true;
+    syncSidebarButton();
+    if (autoPushTimer) clearTimeout(autoPushTimer);
+    autoPushTimer = setTimeout(() => {
+      autoPushTimer = 0;
+      if (isEnabled() && (typeof navigator === "undefined" || navigator.onLine !== false)) {
+        syncAll({ interactive: false, silentUpToDate: true });
+      }
+    }, Math.max(1500, Number(delayMs) || 5000));
+  }
+
+  function markLocalActivity() {
+    if (!isEnabled()) return;
+    hasLocalUnsyncedHint = true;
+    syncSidebarButton();
+  }
+
+  // Lifecycle auto-sync hooks (boot, foreground resume, network reconnect)
+  setTimeout(() => {
+    syncSidebarButton();
+    if (isEnabled() && (typeof navigator === "undefined" || navigator.onLine !== false)) {
+      lastAutoCheckAt = Date.now();
+      syncAll({ interactive: true, silentUpToDate: true });
+    }
+  }, 2200);
+
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible" && isEnabled() && Date.now() - lastAutoCheckAt > 8000) {
+      lastAutoCheckAt = Date.now();
+      syncAll({ interactive: true, silentUpToDate: true });
+    }
+  });
+
+  window.addEventListener("online", () => {
+    if (isEnabled()) {
+      lastAutoCheckAt = Date.now();
+      syncAll({ interactive: true, silentUpToDate: true });
+    }
+  });
+
+  window.GitHubSync = {
+    isEnabled,
+    getConfig: () => {
+      const c = loadConfig();
+      return { ...c, token: c.token ? `${c.token.slice(0, 6)}••••${c.token.slice(-4)}` : "", hasToken: Boolean(c.token) };
+    },
+    saveConfig,
+    parseRepoSpec,
+    makePairingCode,
+    parsePairingCode,
+    testConnection,
+    syncAll,
+    pushSingleBoard,
+    scheduleAutoPush,
+    markLocalActivity,
+    openConflictDialog,
+    openDialog,
+    renderSettingsCardInto,
+    syncSidebarButton,
+    getPendingConflicts: () => pendingConflicts.slice(),
   };
 })();
 
