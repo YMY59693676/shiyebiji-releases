@@ -1185,10 +1185,13 @@ function setDrawer(open) {
 }
 function confirmDeleteBoard(board) {
   const wrap = make("div", "dialog-confirm");
-  wrap.append(make("p", "", `将「${board.title}」移至回收站吗？移入后可在左侧「回收站」随时一键还原。`));
+  const ghEnabled = Boolean(window.GitHubSync?.isEnabled?.()) && board.syncEnabled !== false;
+  wrap.append(make("p", "", ghEnabled
+    ? `将「${board.title}」移至回收站吗？已开启 GitHub 云同步，可选择仅删除本机，或同时从云端删除。`
+    : `将「${board.title}」移至回收站吗？移入后可在左侧「回收站」随时一键还原。`));
   const actions = make("div", "dialog-confirm-actions");
   const cancelBtn = button("取消", () => $("dialog").close());
-  const confirmBtn = button("移至回收站", () => {
+  const doLocalTrash = () => {
     state.boards = state.boards.filter(item => item.id !== board.id);
     state.recent = state.recent.filter(id => id !== board.id);
     state.trash = [{ ...structuredClone(board), deletedAt: Date.now() }, ...(state.trash || []).filter(item => item.id !== board.id)].slice(0, 30);
@@ -1196,10 +1199,31 @@ function confirmDeleteBoard(board) {
     save();
     renderHome();
     $("announce").textContent = `已将画布「${board.title}」移至回收站。`;
-    showToast(`已将「${board.title}」移至回收站，可随时还原`);
-  }, "danger-primary");
-  confirmBtn.dataset.confirmDeleteBoard = board.id;
-  actions.append(cancelBtn, confirmBtn);
+  };
+  if (ghEnabled) {
+    const localOnlyBtn = button("仅移至本机回收站", () => {
+      doLocalTrash();
+      showToast(`已将「${board.title}」移至本机回收站（云端副本保留）`);
+    });
+    localOnlyBtn.dataset.confirmDeleteBoard = board.id;
+    const bothBtn = button("同时删除云端", async () => {
+      bothBtn.disabled = true;
+      bothBtn.textContent = "删除中…";
+      const res = await window.GitHubSync.deleteBoardFromCloud(board.id, { interactive: false });
+      doLocalTrash();
+      if (res?.ok) showToast(`已将「${board.title}」移至回收站并同步删除云端副本`);
+      else showToast(`已移至本机回收站，但云端删除失败：${res?.error || "请稍后重试"}`, "error");
+    }, "danger-primary");
+    bothBtn.dataset.confirmDeleteCloudBoard = board.id;
+    actions.append(cancelBtn, localOnlyBtn, bothBtn);
+  } else {
+    const confirmBtn = button("移至回收站", () => {
+      doLocalTrash();
+      showToast(`已将「${board.title}」移至回收站，可随时还原`);
+    }, "danger-primary");
+    confirmBtn.dataset.confirmDeleteBoard = board.id;
+    actions.append(cancelBtn, confirmBtn);
+  }
   wrap.append(actions);
   showDialog("移至回收站", wrap);
   cancelBtn.focus();
@@ -1223,17 +1247,42 @@ function restoreBoardFromTrash(boardId) {
 }
 function confirmPermanentDeleteBoard(board) {
   const wrap = make("div", "dialog-confirm");
-  wrap.append(make("p", "", `确定要彻底删除「${board.title}」吗？彻底删除后无法找回。`));
+  const hasCloud = Boolean(window.GitHubSync?.hasBoardInCloud?.(board.id));
+  wrap.append(make("p", "", hasCloud
+    ? `确定要彻底删除「${board.title}」吗？检测到 GitHub 云端仍有该画布副本，可选择是否一并删除。`
+    : `确定要彻底删除「${board.title}」吗？彻底删除后无法找回。`));
   const actions = make("div", "dialog-confirm-actions");
   const cancelBtn = button("取消", () => $("dialog").close());
-  const confirmBtn = button("彻底删除", () => {
-    state.trash = (state.trash || []).filter(item => item.id !== board.id);
-    $("dialog").close();
-    save();
-    renderHome();
-    showToast(`已彻底删除「${board.title}」`);
-  }, "danger-primary");
-  actions.append(cancelBtn, confirmBtn);
+  if (hasCloud) {
+    const localBtn = button("仅彻底删除本机", () => {
+      state.trash = (state.trash || []).filter(item => item.id !== board.id);
+      $("dialog").close();
+      save();
+      renderHome();
+      showToast(`已彻底删除本机「${board.title}」（云端副本保留）`);
+    });
+    const cloudBtn = button("同时删除云端", async () => {
+      cloudBtn.disabled = true;
+      cloudBtn.textContent = "删除中…";
+      const res = await window.GitHubSync.deleteBoardFromCloud(board.id, { interactive: false });
+      state.trash = (state.trash || []).filter(item => item.id !== board.id);
+      $("dialog").close();
+      save();
+      renderHome();
+      if (res?.ok) showToast(`已彻底删除「${board.title}」及云端副本`);
+      else showToast(`已删除本机副本，云端删除失败：${res?.error || "请稍后重试"}`, "error");
+    }, "danger-primary");
+    actions.append(cancelBtn, localBtn, cloudBtn);
+  } else {
+    const confirmBtn = button("彻底删除", () => {
+      state.trash = (state.trash || []).filter(item => item.id !== board.id);
+      $("dialog").close();
+      save();
+      renderHome();
+      showToast(`已彻底删除「${board.title}」`);
+    }, "danger-primary");
+    actions.append(cancelBtn, confirmBtn);
+  }
   wrap.append(actions);
   showDialog("彻底删除画布", wrap);
   cancelBtn.focus();
@@ -11165,6 +11214,39 @@ initCanvasSearchAndHelpers();
     return { ok: true, sha: String(res.data?.content?.sha || "") };
   }
 
+  async function deleteRepoFile(cfg, filePath, sha, message = "Delete file from ShiyeBiji") {
+    const encodedPath = filePath.split("/").map(encodeURIComponent).join("/");
+    const res = await ghRequest(cfg, `/repos/${encodeURIComponent(cfg.owner)}/${encodeURIComponent(cfg.repo)}/contents/${encodedPath}`, {
+      method: "DELETE",
+      body: { message, sha, branch: cfg.branch || "main" },
+      retries: 1,
+    });
+    if (res.status === 404) return { ok: true, alreadyMissing: true };
+    if (!res.ok) return { ok: false, status: res.status, error: explainGhError(res) };
+    return { ok: true };
+  }
+
+  function normalizeTitleKey(title) {
+    return String(title || "").trim().toLowerCase();
+  }
+
+  function relinkLocalBoardId(localBoard, nextId) {
+    const oldId = localBoard?.id;
+    if (!oldId || !nextId || oldId === nextId) return;
+    localBoard.id = nextId;
+    state.recent = (state.recent || []).map(id => (id === oldId ? nextId : id));
+    if (active === localBoard) active.id = nextId;
+    if (boardDirtyFormal.has(oldId)) {
+      boardDirtyFormal.delete(oldId);
+      boardDirtyFormal.add(nextId);
+    }
+    if (boardLastContentSig.has(oldId)) {
+      boardLastContentSig.set(nextId, boardLastContentSig.get(oldId));
+      boardLastContentSig.delete(oldId);
+    }
+    boardStatusMap.delete(oldId);
+  }
+
   const uploadedMediaSet = new Set();
   const mediaDataCache = new Map();
 
@@ -11387,12 +11469,61 @@ initCanvasSearchAndHelpers();
     }
 
     const localAllMap = new Map((state.boards || []).filter(Boolean).map(b => [b.id, b]));
-    const allIds = new Set([...localAllMap.keys(), ...Object.keys(remoteIndex.boards || {})]);
-    const rows = [];
+    const remoteBoardsObj = remoteIndex.boards || {};
+    const matchedLocalIds = new Set();
+    const matchedRemoteIds = new Set();
 
+    // Detect unmatched local & remote boards sharing the exact same title
+    const sameTitlePairs = [];
+    const unmatchedRemoteByTitle = new Map();
+    for (const [rid, rmeta] of Object.entries(remoteBoardsObj)) {
+      if (localAllMap.has(rid)) continue;
+      if ((state.trash || []).some(t => t?.id === rid)) continue;
+      const tKey = normalizeTitleKey(rmeta?.title);
+      if (tKey && !unmatchedRemoteByTitle.has(tKey)) unmatchedRemoteByTitle.set(tKey, { rid, rmeta });
+    }
+    for (const [lid, lboard] of localAllMap.entries()) {
+      if (remoteBoardsObj[lid] || lboard.syncEnabled === false) continue;
+      const tKey = normalizeTitleKey(lboard.title);
+      if (tKey && unmatchedRemoteByTitle.has(tKey)) {
+        const pair = unmatchedRemoteByTitle.get(tKey);
+        unmatchedRemoteByTitle.delete(tKey);
+        sameTitlePairs.push({ localBoard: lboard, remoteId: pair.rid, remoteMeta: pair.rmeta });
+        matchedLocalIds.add(lid);
+        matchedRemoteIds.add(pair.rid);
+      }
+    }
+
+    const rows = [];
+    for (const pair of sameTitlePairs) {
+      const { localBoard, remoteId, remoteMeta } = pair;
+      const stats = typeof countBoardStats === "function" ? countBoardStats(localBoard) : { noteCount: (localBoard.notes || []).length, charCount: 0 };
+      const { hash: localHash } = await prepareBoardPayload(localBoard);
+      const status = localHash === String(remoteMeta.hash || "") ? "synced" : "conflict";
+      boardStatusMap.set(localBoard.id, status);
+      boardStatusMap.set(remoteId, status);
+      rows.push({
+        id: localBoard.id,
+        remoteId,
+        title: localBoard.title || remoteMeta.title || "未命名画布",
+        noteCount: stats.noteCount,
+        charCount: stats.charCount,
+        hasLocal: true,
+        hasRemote: true,
+        syncEnabled: true,
+        status,
+        sameTitleMatch: true,
+        localUpdated: localBoard.updated || 0,
+        remoteUpdated: remoteMeta.updatedAt || 0,
+        remoteBy: remoteMeta.updatedBy || "",
+      });
+    }
+
+    const allIds = new Set([...localAllMap.keys(), ...Object.keys(remoteBoardsObj)]);
     for (const bid of allIds) {
+      if (matchedLocalIds.has(bid) || matchedRemoteIds.has(bid)) continue;
       const localBoard = localAllMap.get(bid) || null;
-      const remoteMeta = remoteIndex.boards[bid] || null;
+      const remoteMeta = remoteBoardsObj[bid] || null;
       if (!localBoard && (state.trash || []).some(t => t?.id === bid)) continue;
 
       let status = "synced";
@@ -11522,6 +11653,59 @@ initCanvasSearchAndHelpers();
       const msg = String(err?.message || err || "拉取失败");
       saveConfig({ lastError: msg });
       if (interactive) showToast(`拉取失败：${msg}`, "error");
+      return { ok: false, error: msg };
+    } finally {
+      syncInFlight = false;
+      syncSidebarButton();
+    }
+  }
+
+  function hasBoardInCloud(boardId) {
+    if (!isEnabled() || !boardId) return false;
+    if (lastRemoteIndex?.boards?.[boardId]) return true;
+    const baselines = loadBaselines();
+    if (baselines.boards?.[boardId]?.baseHash) return true;
+    const st = boardStatusMap.get(boardId);
+    return st === "synced" || st === "remote-newer" || st === "cloud-only" || st === "conflict";
+  }
+
+  async function deleteBoardFromCloud(boardId, { interactive = true } = {}) {
+    const cfg = loadConfig();
+    if (!cfg.enabled || !boardId) return { ok: false, error: "GitHub 跨端同步未开启" };
+    if (syncInFlight) return { ok: false, error: "正在同步中，请稍候" };
+    syncInFlight = true;
+    syncSidebarButton();
+    try {
+      const baselines = loadBaselines();
+      const idxRead = await readRepoJson(cfg, "index.json");
+      if (!idxRead.ok) throw new Error(idxRead.error);
+      const remoteMeta = idxRead.data?.boards?.[boardId] || null;
+      const title = remoteMeta?.title || (state.boards || []).find(b => b.id === boardId)?.title || (state.trash || []).find(b => b.id === boardId)?.title || "该画布";
+      const fileName = remoteMeta?.file || await safeBoardFileName(boardId);
+      const repoPath = `boards/${fileName}`;
+      const existing = await readRepoJson(cfg, repoPath);
+      if (existing.ok && !existing.missing && existing.sha) {
+        const delRes = await deleteRepoFile(cfg, repoPath, existing.sha, `Delete board "${title}" from ${cfg.deviceName}`);
+        if (!delRes.ok) throw new Error(delRes.error);
+      }
+      if (remoteMeta) {
+        const idxPut = await saveIndexWithRetry(cfg, idx => { delete idx.boards[boardId]; }, baselines);
+        if (!idxPut.ok) throw new Error(idxPut.error);
+        if (idxPut.index) lastRemoteIndex = idxPut.index;
+      }
+      delete baselines.boards[boardId];
+      saveBaselines(baselines);
+      boardStatusMap.delete(boardId);
+      pendingConflicts = pendingConflicts.filter(c => !(c.kind === "board" && (c.boardId === boardId || c.localBoardId === boardId)));
+      recomputeUnsyncedHint();
+      saveConfig({ lastSyncAt: Date.now(), lastError: "" });
+      if (!$("home").hidden) renderHome();
+      if (interactive) showToast(`已从 GitHub 云端删除「${title}」`);
+      return { ok: true };
+    } catch (err) {
+      const msg = String(err?.message || err || "删除云端画布失败");
+      saveConfig({ lastError: msg });
+      if (interactive) showToast(`删除云端画布失败：${msg}`, "error");
       return { ok: false, error: msg };
     } finally {
       syncInFlight = false;
@@ -11788,7 +11972,7 @@ initCanvasSearchAndHelpers();
       let pushedCount = 0;
       let stateChangedLocally = false;
 
-      // 1. Sync every board (3-way baseline comparison)
+      // 1. Sync every board (3-way baseline comparison + same-title collision matching)
       const localMap = new Map();
       for (const b of state.boards || []) {
         if (!b) continue;
@@ -11798,9 +11982,68 @@ initCanvasSearchAndHelpers();
           localMap.set(b.id, b);
         }
       }
+
+      const handledLocalIds = new Set();
+      const handledRemoteIds = new Set();
+
+      // 1a. Match unmatched local & remote boards that have the exact same title
+      const unmatchedRemoteByTitle = new Map();
+      for (const [rid, rmeta] of Object.entries(remoteIndex.boards)) {
+        if (localMap.has(rid)) continue;
+        if ((state.trash || []).some(t => t?.id === rid)) continue;
+        const tKey = normalizeTitleKey(rmeta?.title);
+        if (tKey && !unmatchedRemoteByTitle.has(tKey)) unmatchedRemoteByTitle.set(tKey, { rid, rmeta });
+      }
+      for (const [lid, localBoard] of localMap.entries()) {
+        if (remoteIndex.boards[lid]) continue;
+        const tKey = normalizeTitleKey(localBoard.title);
+        if (!tKey || !unmatchedRemoteByTitle.has(tKey)) continue;
+        const { rid: remoteId, rmeta: remoteMeta } = unmatchedRemoteByTitle.get(tKey);
+        unmatchedRemoteByTitle.delete(tKey);
+        handledLocalIds.add(lid);
+        handledRemoteIds.add(remoteId);
+
+        const { hash: localHash, stats: localStats } = await prepareBoardPayload(localBoard);
+        const remoteHash = String(remoteMeta.hash || "");
+        if (localHash === remoteHash) {
+          // Identical content with same title -> silently unify ID to remoteId
+          relinkLocalBoardId(localBoard, remoteId);
+          baselines.boards[remoteId] = { baseHash: localHash, remoteSha: baselines.boards[remoteId]?.remoteSha || "", syncedAt: Date.now() };
+          boardDirtyFormal.delete(remoteId);
+          boardLastContentSig.set(remoteId, computeBoardContentSig(localBoard));
+          boardStatusMap.set(remoteId, "synced");
+          stateChangedLocally = true;
+        } else {
+          const fileName = remoteMeta.file || await safeBoardFileName(remoteId);
+          const got = await readRepoJson(cfg, `boards/${fileName}`);
+          if (got.ok && !got.missing && got.data?.board) {
+            boardStatusMap.set(lid, "conflict");
+            boardStatusMap.set(remoteId, "conflict");
+            conflicts.push({
+              kind: "board",
+              boardId: remoteId,
+              localBoardId: lid,
+              sameTitleMatch: true,
+              title: localBoard.title || remoteMeta.title || "未命名画布",
+              localBoard,
+              localHash,
+              localStats,
+              localUpdated: localBoard.updated || Date.now(),
+              localDevice: cfg.deviceName,
+              remoteBoard: got.data.board,
+              remoteHash: String(got.data.hash || remoteHash),
+              remoteSha: got.sha,
+              remotePath: `boards/${fileName}`,
+              remoteMeta: got.data.meta || remoteMeta,
+            });
+          }
+        }
+      }
+
       const allBoardIds = new Set([...localMap.keys(), ...Object.keys(remoteIndex.boards)]);
 
       for (const bid of allBoardIds) {
+        if (handledLocalIds.has(bid) || handledRemoteIds.has(bid)) continue;
         const localBoard = localMap.get(bid) || null;
         const remoteMeta = remoteIndex.boards[bid] || null;
         const baseHash = baselines.boards[bid]?.baseHash || "";
@@ -12103,6 +12346,9 @@ initCanvasSearchAndHelpers();
 
     if (item.kind === "board") {
       if (choice === "local") {
+        if (item.sameTitleMatch && item.localBoardId && item.localBoardId !== item.boardId) {
+          relinkLocalBoardId(item.localBoard, item.boardId);
+        }
         const res = await pushBoardToRepo(cfg, item.localBoard, baselines, { force: true });
         if (!res.ok) throw new Error(res.error);
         const idxRes = await saveIndexWithRetry(cfg, idx => { idx.boards[item.boardId] = res.meta; }, baselines);
@@ -12112,6 +12358,12 @@ initCanvasSearchAndHelpers();
         boardStatusMap.set(item.boardId, "synced");
       } else if (choice === "remote") {
         await window.BoardAutoBackup?.saveNow?.(item.localBoard, "冲突采用云端前备份", true).catch(() => {});
+        if (item.sameTitleMatch && item.localBoardId && item.localBoardId !== item.boardId) {
+          state.boards = state.boards.filter(b => b.id !== item.localBoardId);
+          state.recent = (state.recent || []).filter(id => id !== item.localBoardId);
+          boardDirtyFormal.delete(item.localBoardId);
+          boardStatusMap.delete(item.localBoardId);
+        }
         const incoming = structuredClone(item.remoteBoard);
         await restoreMediaRefs(cfg, incoming);
         applyRemoteBoardLocally(incoming);
@@ -12119,11 +12371,18 @@ initCanvasSearchAndHelpers();
         boardStatusMap.set(item.boardId, "synced");
       } else if (choice === "both") {
         // Keep remote as the original board ID, save local version as a brand-new conflict copy & push it!
-        const copy = structuredClone(item.localBoard);
-        copy.id = createId();
-        copy.title = `${item.title} · ${cfg.deviceName}冲突副本`;
-        copy.updated = Date.now();
-        state.boards.unshift(copy);
+        let copy;
+        if (item.sameTitleMatch && item.localBoardId && item.localBoardId !== item.boardId) {
+          copy = item.localBoard;
+          copy.title = `${item.title} · ${cfg.deviceName}冲突副本`;
+          copy.updated = Date.now();
+        } else {
+          copy = structuredClone(item.localBoard);
+          copy.id = createId();
+          copy.title = `${item.title} · ${cfg.deviceName}冲突副本`;
+          copy.updated = Date.now();
+          state.boards.unshift(copy);
+        }
 
         const incoming = structuredClone(item.remoteBoard);
         await restoreMediaRefs(cfg, incoming);
@@ -12135,6 +12394,7 @@ initCanvasSearchAndHelpers();
         if (copyPush.ok) {
           const idxRes = await saveIndexWithRetry(cfg, idx => { idx.boards[copy.id] = copyPush.meta; }, baselines);
           if (idxRes.index) lastRemoteIndex = idxRes.index;
+          boardDirtyFormal.delete(copy.id);
           boardStatusMap.set(copy.id, "synced");
         }
       }
@@ -12624,6 +12884,16 @@ initCanvasSearchAndHelpers();
                 renderListFromInspection(next);
               }
             }, "primary"));
+            if (row.status === "cloud-only") {
+              acts.append(button("删除云端", async () => {
+                if (!confirm(`确定要从 GitHub 云端永久删除「${row.title}」吗？此操作无法撤销。`)) return;
+                await deleteBoardFromCloud(row.id, { interactive: true });
+                if ($("dialog")?.open) {
+                  const next = await inspectStatus({ fetchRemote: true });
+                  renderListFromInspection(next);
+                }
+              }, "danger"));
+            }
           } else if (row.status === "local-newer") {
             acts.append(button("上传", async () => {
               const b = state.boards.find(x => x.id === row.id);
@@ -12636,7 +12906,7 @@ initCanvasSearchAndHelpers();
             }));
           } else if (row.status === "conflict") {
             acts.append(button("处理冲突", async () => {
-              const hit = pendingConflicts.find(c => c.kind === "board" && c.boardId === row.id);
+              const hit = pendingConflicts.find(c => c.kind === "board" && (c.boardId === row.id || c.localBoardId === row.id || (row.remoteId && c.boardId === row.remoteId)));
               if (hit) {
                 openConflictDialog([hit, ...pendingConflicts.filter(c => c !== hit)]);
                 return;
@@ -12757,6 +13027,8 @@ initCanvasSearchAndHelpers();
     syncAll,
     pushSingleBoard,
     pullSingleBoard,
+    deleteBoardFromCloud,
+    hasBoardInCloud,
     inspectStatus,
     getBoardStatus,
     getLastInspection: () => lastInspection,

@@ -710,7 +710,7 @@ dialog.prefs-dialog { width: min(780px, calc(100vw - 32px)); max-width: 780px; }
   font-weight: 600;
   box-shadow: 0 1px 4px rgba(42, 56, 36, .1);
 }
-.prefs-pane { display: grid; gap: 10px; min-width: 0; max-height: min(62vh, 500px); overflow-y: auto; overflow-x: hidden; padding-right: 4px; scrollbar-width: thin; scrollbar-color: rgba(96, 114, 86, .3) transparent; }
+.prefs-pane { display: grid; align-content: start; gap: 10px; min-width: 0; height: min(62vh, 500px); max-height: min(62vh, 500px); overflow-y: auto; overflow-x: hidden; padding-right: 4px; scrollbar-width: thin; scrollbar-color: rgba(96, 114, 86, .3) transparent; }
 .prefs-section {
   border: 1px solid #e4eadf;
   border-radius: 11px;
@@ -772,6 +772,7 @@ dialog.prefs-dialog { width: min(780px, calc(100vw - 32px)); max-width: 780px; }
   }
   .prefs-sidebar-nav::-webkit-scrollbar { display: none; }
   .prefs-nav-btn { width: auto; white-space: nowrap; flex: none; }
+  .prefs-pane { height: min(56vh, 440px); max-height: min(56vh, 440px); }
   dialog.prefs-dialog .prefs-row,
   dialog.prefs-dialog .prefs-row .agent-key-row {
     flex-wrap: wrap;
