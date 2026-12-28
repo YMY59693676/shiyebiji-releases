@@ -1,11 +1,11 @@
 {
-  "version": "1.13.5",
+  "version": "1.13.6",
   "minShellVersion": "1.1.0",
   "recommendedShellVersion": "1.13.2",
   "releaseUrl": "https://github.com/YMY59693676/shiyebiji-releases/releases/latest",
-  "bundleFile": "web-bundle-1.13.5.json.gz",
-  "sha256": "be387d0e4e0c79505fd2a4217c1226e8dc0a9160d6a1e94dc165ea43578fdcd9",
-  "size": 1505704,
+  "bundleFile": "web-bundle-1.13.6.json.gz",
+  "sha256": "59623c060bd8917aac0f8d388ab7e0b81759c3e9fe184fdec9055f38e6ba0757",
+  "size": 1508689,
   "installers": {
     "mac-arm64": {
       "file": "ShiyeBiji-macOS-AppleSilicon-1.12.1.dmg",
@@ -29,5 +29,5 @@
     }
   },
   "notes": "为手机端网页版新增访问口令锁（仅公网网页版生效，桌面客户端免输，本机输对一次自动记住）。",
-  "publishedAt": "2026-12-28T06:12:32.159Z"
+  "publishedAt": "2026-12-28T06:46:32.387Z"
 }
