@@ -1050,7 +1050,9 @@ html[data-ui-scale]:not([data-ui-scale="1"]) {
   & .assets-return-btn,
   & .assets-wb-new,
   & .assets-wb-search input { font-size: calc(13.5px * var(--ui-scale)); min-height: calc(36px * var(--ui-scale)); }
-  & .assets-wb-nav { width: calc(220px * var(--ui-scale)); }
+  @media (min-width: 1025px) {
+    & .assets-wb-nav { width: calc(220px * var(--ui-scale)); }
+  }
   & .assets-nav-item,
   & .assets-wb-list-head,
   & .assets-wb-dossier { font-size: calc(13.5px * var(--ui-scale)); }

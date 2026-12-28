@@ -867,19 +867,78 @@
   .assets-wb-spread-right { padding: 22px 24px; }
   .assets-wb-actions { margin-top: 4px; }
 }
-@media (max-width: 900px) {
+/* Mobile / Tablet Landscape (width >= 560px, height <= 560px or 560..1024 landscape): KEEP 3-column workbench! */
+@media (orientation: landscape) and (min-width: 560px) and (max-width: 1024px) {
+  .assets-wb-topbar {
+    min-height: 46px;
+    padding: 0 12px;
+    gap: 8px;
+  }
+  .assets-wb-sub, .assets-wb-sep, .assets-wb-list-tip { display: none; }
+  .assets-wb-title-wrap h1 { font-size: 15.5px; }
+  .assets-wb-back, .assets-wb-new { min-height: 32px; padding: 0 10px; font-size: 12.5px; }
+  .assets-wb-search { width: 150px; }
+  .assets-wb-search input { min-height: 32px; font-size: 12.5px; }
+  .assets-wb-body {
+    grid-template-columns: clamp(128px, 18vw, 168px) clamp(185px, 27vw, 248px) minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
+  }
+  .assets-wb-nav {
+    width: auto;
+    padding: 10px 8px;
+    gap: 12px;
+    flex-direction: column;
+    align-items: stretch;
+    border-right: 1px solid #e3e7dc;
+    border-bottom: 0;
+    overflow-y: auto;
+    overflow-x: hidden;
+  }
+  .assets-wb-nav-group h2 { margin: 0 0 5px; padding: 0 6px; font-size: 10.5px; }
+  .assets-nav-item { min-height: 30px; padding: 5px 8px; font-size: 12px; gap: 6px; }
+  .assets-wb-list-col { border-right: 1px solid #e3e7dc; }
+  .assets-wb-list-head { padding: 8px 10px 6px; font-size: 11.5px; }
+  .assets-workbench .asset-grid { padding: 8px; gap: 6px; }
+  .assets-workbench .asset-card { padding: 8px 9px; gap: 9px; border-radius: 10px; }
+  .assets-workbench .asset-stamp { width: 32px; height: 32px; font-size: 10px; border-radius: 8px; }
+  .assets-workbench .asset-card h3 { font-size: 13.5px; }
+  .assets-wb-detail-col {
+    position: static;
+    display: flex;
+    padding: 10px 12px;
+    overflow: hidden;
+  }
+  .assets-wb-mobile-back { display: none; }
+  .assets-wb-sheet { grid-template-columns: 1fr; overflow-y: auto; border-radius: 12px; }
+  .assets-wb-sheet::after { display: none; }
+  .assets-wb-spread-left { padding: 12px 14px; gap: 10px; border-right: 0; border-bottom: 1px dashed #e2e7da; overflow: visible; }
+  .assets-wb-portrait { height: 148px; }
+  .assets-wb-name { font-size: 19px; }
+  .assets-wb-spread-right { padding: 12px 14px; }
+  .assets-wb-actions { gap: 6px; flex-wrap: wrap; }
+  .assets-wb-actions button { min-height: 30px; padding: 4px 10px; font-size: 12px; }
+}
+/* Mobile Portrait (or very narrow viewport < 560px): compact top category bar + full-height list + slide-over detail */
+@media (max-width: 900px) and (orientation: portrait), (max-width: 559px) {
   .assets-wb-topbar { padding: var(--safe-top, env(safe-area-inset-top, 0px)) 12px 0; gap: 8px; }
   .assets-wb-sub, .assets-wb-sep, .assets-wb-list-tip { display: none; }
   .assets-wb-search { width: 150px; }
-  .assets-wb-body { grid-template-columns: 1fr; position: relative; }
+  .assets-wb-body {
+    grid-template-columns: 1fr;
+    grid-template-rows: auto minmax(0, 1fr);
+    position: relative;
+  }
   .assets-wb-nav {
+    width: 100%;
     border-right: 0;
     border-bottom: 1px solid #e3e7dc;
-    padding: 10px 12px;
-    gap: 10px;
+    padding: 8px 12px;
+    gap: 8px;
     flex-direction: row;
     align-items: center;
+    align-self: start;
     overflow-x: auto;
+    overflow-y: hidden;
     flex: none;
   }
   .assets-wb-nav-group { display: flex; align-items: center; gap: 6px; }
@@ -888,12 +947,13 @@
   .assets-nav-item { width: auto; white-space: nowrap; min-height: 32px; padding: 5px 10px; font-size: 12.5px; }
   .assets-project-list { display: none; }
   .assets-mobile-project { display: inline-flex; }
-  .assets-wb-list-col { border-right: 0; }
+  .assets-wb-list-col { border-right: 0; min-height: 0; }
   .assets-wb-detail-col {
     position: absolute;
     inset: 0;
     z-index: 5;
-    padding: 12px;
+    padding: 10px 12px calc(12px + var(--safe-bottom, env(safe-area-inset-bottom, 0px)));
+    background: #f5f6f0;
     display: none;
   }
   .assets-workbench.mobile-detail-open .assets-wb-detail-col { display: flex; }
@@ -902,16 +962,32 @@
     align-items: center;
     gap: 5px;
     align-self: flex-start;
-    min-height: 34px;
+    min-height: 32px;
     padding: 4px 12px;
     border-radius: 999px;
     border: 1px solid #dce2d4;
     background: #fffffb;
     color: #35472f;
-    font-size: 13px;
-    margin-bottom: 4px;
+    font-size: 12.5px;
+    margin-bottom: 6px;
+    flex: none;
   }
-  .assets-wb-portrait { height: 170px; }
+  .assets-wb-portrait { height: 168px; }
+  .assets-wb-actions { gap: 8px; }
+}
+/* Compact Home Left Rail on short mobile landscape viewports so top/bottom icons never clip */
+@media (orientation: landscape) and (max-height: 500px) {
+  .home-sidebar {
+    padding: 8px 6px !important;
+    gap: 4px !important;
+    justify-content: space-between;
+    overflow-y: auto;
+  }
+  .home-sidebar .nav-item,
+  .home-sidebar .sidebar-icon-btn {
+    min-height: 32px !important;
+    height: 32px !important;
+  }
 }
 @media (max-width: 640px) {
   .assets-wb-topbar {
