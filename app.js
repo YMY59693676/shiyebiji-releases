@@ -12296,7 +12296,7 @@ initCanvasSearchAndHelpers();
       const s3 = make("div", "gh-guide-step");
       s3.append(
         make("span", "gh-step-num", "3"),
-        make("span", "", "在下方粘贴仓库名与令牌（或直接点「粘贴手机配对码」1 秒导入）")
+        make("span", "", "在下方粘贴仓库名与令牌（或直接点「粘贴配对码导入」1 秒导入）")
       );
       guide.append(s1, s2, s3);
       card.append(guide);
@@ -12387,15 +12387,15 @@ initCanvasSearchAndHelpers();
         await syncAll({ interactive: true, silentUpToDate: false });
         onRefresh?.();
       }));
-      actions.append(button("复制手机配对码", async () => {
+      actions.append(button("复制配对码", async () => {
         const code = makePairingCode();
         if (!code) return;
         try {
           if (window.ShiyeDesktop?.writeClipboardText) window.ShiyeDesktop.writeClipboardText(code);
           else await navigator.clipboard.writeText(code);
-          showToast("已复制手机配对码（含本机令牌，请仅发给自己并尽快删除消息）");
+          showToast("已复制配对码（含本机令牌，请仅发给自己并尽快删除消息）");
         } catch {
-          prompt("请手动复制下方配对码并在手机端粘贴导入：", code);
+          prompt("请手动复制下方配对码并在其他设备粘贴导入：", code);
         }
       }));
       if (pendingConflicts.length > 0) {
@@ -12407,7 +12407,7 @@ initCanvasSearchAndHelpers();
       let raw = "";
       try { raw = await navigator.clipboard.readText(); } catch {}
       if (!raw || !raw.trim().startsWith(PAIR_PREFIX)) {
-        raw = prompt("请粘贴电脑端生成的手机配对码（SYB-GH1:...）：", "") || "";
+        raw = prompt("请粘贴其他设备生成的配对码（SYB-GH1:...）：", "") || "";
       }
       const parsed = parsePairingCode(raw);
       if (!parsed) {
@@ -12526,15 +12526,15 @@ initCanvasSearchAndHelpers();
           const next = await inspectStatus({ fetchRemote: true });
           if ($("dialog")?.open) renderListFromInspection(next);
         }),
-        button("复制手机配对码", async () => {
+        button("复制配对码", async () => {
           const code = makePairingCode();
           if (!code) return;
           try {
             if (window.ShiyeDesktop?.writeClipboardText) window.ShiyeDesktop.writeClipboardText(code);
             else await navigator.clipboard.writeText(code);
-            showToast("已复制手机配对码（含本机令牌，请仅发给自己并尽快删除消息）");
+            showToast("已复制配对码（含本机令牌，请仅发给自己并尽快删除消息）");
           } catch {
-            prompt("请手动复制下方配对码并在手机端粘贴导入：", code);
+            prompt("请手动复制下方配对码并在其他设备粘贴导入：", code);
           }
         }),
         button("修改配置", () => openDialog(true)),
