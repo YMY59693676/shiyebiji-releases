@@ -11409,6 +11409,62 @@ initCanvasSearchAndHelpers();
   const boardStatusMap = new Map();
   let lastInspection = null;
   let lastRemoteIndex = null;
+  let lastRemoteAssetsList = null;
+  let lastRemoteAssetsSha = "";
+  let pendingCloudBoardCount = 0;
+  let pendingCloudAssetCount = 0;
+
+  function assetKindLabel(kind) {
+    return { character: "角色", scene: "场景", prop: "道具" }[kind] || "资产";
+  }
+
+  function assetNameKey(asset) {
+    return `${String(asset?.kind || "character")}::${normalizeTitleKey(asset?.name)}`;
+  }
+
+  function isAssetLinkedToBoards(asset, boards) {
+    if (!asset || !Array.isArray(boards) || !boards.length) return false;
+    const proj = normalizeTitleKey(asset.project);
+    const rawTerms = String(asset.linkTerms || asset.name || "")
+      .split(/[、,，;；/|\s]+/)
+      .map(s => s.trim().toLowerCase())
+      .filter(Boolean);
+    const nameKey = normalizeTitleKey(asset.name);
+    if (nameKey && !rawTerms.includes(nameKey)) rawTerms.unshift(nameKey);
+
+    for (const b of boards) {
+      if (!b || b.syncEnabled === false) continue;
+      const bTitle = normalizeTitleKey(b.title);
+      if (proj && bTitle && (bTitle === proj || bTitle.includes(proj) || proj.includes(bTitle))) {
+        return true;
+      }
+      for (const n of b.notes || []) {
+        if (!n) continue;
+        const nTerms = normalizeTitleKey(n.linkTerms);
+        const nTitle = normalizeTitleKey(n.paperTitle);
+        for (const t of rawTerms) {
+          if (nTerms && nTerms.includes(t)) return true;
+          if (nTitle && nTitle.includes(t)) return true;
+          if (t.length >= 2) {
+            const body = normalizeTitleKey(n.body);
+            if (body && body.includes(t)) return true;
+            for (const c of n.contents || []) {
+              const ct = normalizeTitleKey(c?.text);
+              if (ct && ct.includes(t)) return true;
+            }
+          }
+        }
+      }
+      for (const it of b.items || []) {
+        const itText = normalizeTitleKey(it?.text);
+        if (!itText) continue;
+        for (const t of rawTerms) {
+          if (t.length >= 2 && itText.includes(t)) return true;
+        }
+      }
+    }
+    return false;
+  }
 
   function isEnabled() {
     return loadConfig().enabled;
@@ -11580,39 +11636,176 @@ initCanvasSearchAndHelpers();
 
     const localAssetsPrep = await prepareAssetsPayload(state.assets || []);
     const remoteAssetsMeta = remoteIndex.assets || null;
-    const remoteAssetsHash = String(remoteAssetsMeta?.hash || "");
-    const baseAssetsHash = baselines.assets?.baseHash || "";
-    let assetsStatus = "synced";
-    if (pendingConflicts.some(c => c.kind === "asset")) {
-      assetsStatus = "conflict";
+    let remoteAssetsList = lastRemoteAssetsList;
+    if (remoteAssetsMeta && (fetchRemote || !remoteAssetsList)) {
+      const aGot = await readRepoJson(cfg, "assets.json");
+      if (aGot.ok && !aGot.missing && Array.isArray(aGot.data?.assets)) {
+        remoteAssetsList = structuredClone(aGot.data.assets);
+        lastRemoteAssetsList = remoteAssetsList;
+        lastRemoteAssetsSha = aGot.sha || "";
+      }
     } else if (!remoteAssetsMeta) {
-      assetsStatus = (state.assets || []).length > 0 ? "local-newer" : "synced";
-    } else if (localAssetsPrep.hash !== remoteAssetsHash) {
-      const lCh = !baseAssetsHash || localAssetsPrep.hash !== baseAssetsHash;
-      const rCh = !baseAssetsHash || remoteAssetsHash !== baseAssetsHash;
-      assetsStatus = (lCh && !rCh) ? "local-newer" : (!lCh && rCh) ? "remote-newer" : "conflict";
+      remoteAssetsList = [];
+      lastRemoteAssetsList = [];
+      lastRemoteAssetsSha = "";
     }
+
+    const remoteAssetsById = new Map();
+    const remoteAssetHashes = {};
+    for (const a of remoteAssetsList || []) {
+      if (!a?.id) continue;
+      remoteAssetsById.set(a.id, a);
+      const c = structuredClone(a);
+      delete c.updated;
+      remoteAssetHashes[a.id] = await sha256Hex(JSON.stringify(c));
+    }
+    const localAssetsById = new Map((localAssetsPrep.clean || []).map(a => [a.id, a]));
+    const baseItemHashes = baselines.assets?.itemHashes || {};
+
+    // Match unmatched local & remote assets by same kind+name
+    const matchedLocalAssetIds = new Set();
+    const matchedRemoteAssetIds = new Set();
+    const assetRows = [];
+    const unmatchedRemoteAssetByName = new Map();
+    for (const [rid, rItem] of remoteAssetsById.entries()) {
+      if (localAssetsById.has(rid)) continue;
+      const k = assetNameKey(rItem);
+      if (k && !unmatchedRemoteAssetByName.has(k)) unmatchedRemoteAssetByName.set(k, { rid, rItem });
+    }
+    for (const [lid, lItem] of localAssetsById.entries()) {
+      if (remoteAssetsById.has(lid)) continue;
+      const k = assetNameKey(lItem);
+      if (!k || !unmatchedRemoteAssetByName.has(k)) continue;
+      const { rid, rItem } = unmatchedRemoteAssetByName.get(k);
+      unmatchedRemoteAssetByName.delete(k);
+      matchedLocalAssetIds.add(lid);
+      matchedRemoteAssetIds.add(rid);
+      const lHash = localAssetsPrep.itemHashes[lid] || "";
+      const rHash = remoteAssetHashes[rid] || "";
+      const st = lHash === rHash ? "synced" : "conflict";
+      assetRows.push({
+        id: lid,
+        remoteId: rid,
+        kind: lItem.kind || rItem.kind || "character",
+        name: lItem.name || rItem.name || "未命名资产",
+        project: lItem.project || rItem.project || "",
+        summary: lItem.summary || rItem.summary || "",
+        hasLocal: true,
+        hasRemote: true,
+        status: st,
+        sameNameMatch: true,
+      });
+    }
+
+    const allAssetIds = new Set([...localAssetsById.keys(), ...remoteAssetsById.keys()]);
+    for (const aid of allAssetIds) {
+      if (matchedLocalAssetIds.has(aid) || matchedRemoteAssetIds.has(aid)) continue;
+      const lItem = localAssetsById.get(aid) || null;
+      const rItem = remoteAssetsById.get(aid) || null;
+      const lHash = localAssetsPrep.itemHashes[aid] || "";
+      const rHash = remoteAssetHashes[aid] || "";
+      const bHash = baseItemHashes[aid] || "";
+      let st = "synced";
+      if (pendingConflicts.some(c => c.kind === "asset" && (c.assetId === aid || c.localAssetId === aid))) {
+        st = "conflict";
+      } else if (lItem && !rItem) {
+        st = bHash ? "synced" : "local-newer";
+      } else if (!lItem && rItem) {
+        st = "cloud-only";
+      } else if (lItem && rItem) {
+        if (lHash === rHash) st = "synced";
+        else if (bHash && lHash === bHash) st = "remote-newer";
+        else if (bHash && rHash === bHash) st = "local-newer";
+        else st = "conflict";
+      }
+      const refItem = lItem || rItem;
+      assetRows.push({
+        id: aid,
+        kind: refItem?.kind || "character",
+        name: refItem?.name || "未命名资产",
+        project: refItem?.project || "",
+        summary: refItem?.summary || "",
+        hasLocal: Boolean(lItem),
+        hasRemote: Boolean(rItem),
+        status: st,
+      });
+    }
+
+    const aOrderRank = { conflict: 0, "cloud-only": 1, "remote-newer": 2, "local-newer": 3, synced: 4 };
+    assetRows.sort((a, b) => (aOrderRank[a.status] ?? 9) - (aOrderRank[b.status] ?? 9) || a.name.localeCompare(b.name, "zh-CN"));
+
+    const pendingBoardsCount = rows.filter(r => r.status === "cloud-only").length;
+    const pendingAssetsCount = assetRows.filter(r => r.status === "cloud-only").length;
+    pendingCloudBoardCount = pendingBoardsCount;
+    pendingCloudAssetCount = pendingAssetsCount;
+
+    const assetsStatus = assetRows.some(r => r.status === "conflict")
+      ? "conflict"
+      : assetRows.some(r => r.status === "local-newer" || r.status === "remote-newer" || r.status === "cloud-only")
+        ? "pending"
+        : "synced";
 
     const assetsInfo = {
       status: assetsStatus,
       localCount: (state.assets || []).length,
-      remoteCount: remoteAssetsMeta?.count ?? 0,
+      remoteCount: remoteAssetsList?.length ?? (remoteAssetsMeta?.count ?? 0),
       remoteUpdated: remoteAssetsMeta?.updatedAt || 0,
       remoteBy: remoteAssetsMeta?.updatedBy || "",
+      rows: assetRows,
     };
 
-    const allStatuses = [...rows.filter(r => r.syncEnabled).map(r => r.status), assetsStatus];
+    const allStatuses = [...rows.filter(r => r.syncEnabled).map(r => r.status), ...assetRows.map(r => r.status)];
     const overallStatus = allStatuses.includes("conflict")
       ? "conflict"
       : allStatuses.some(s => s === "local-newer" || s === "remote-newer" || s === "cloud-only")
         ? "pending"
         : "synced";
 
-    lastInspection = { overallStatus, boards: rows, assets: assetsInfo, inspectedAt: Date.now() };
+    lastInspection = {
+      overallStatus,
+      boards: rows,
+      assets: assetsInfo,
+      pendingCloudBoards: pendingBoardsCount,
+      pendingCloudAssets: pendingAssetsCount,
+      inspectedAt: Date.now(),
+    };
     recomputeUnsyncedHint();
     syncSidebarButton();
     if (!$("home").hidden) renderHome();
     return lastInspection;
+  }
+
+  async function pullLinkedAssetsForBoards(cfg, baselines, targetBoards) {
+    if (!Array.isArray(targetBoards) || !targetBoards.length) return 0;
+    let remoteList = lastRemoteAssetsList;
+    if (!Array.isArray(remoteList)) {
+      const aGot = await readRepoJson(cfg, "assets.json");
+      if (aGot.ok && !aGot.missing && Array.isArray(aGot.data?.assets)) {
+        remoteList = structuredClone(aGot.data.assets);
+        lastRemoteAssetsList = remoteList;
+        lastRemoteAssetsSha = aGot.sha || "";
+      } else {
+        return 0;
+      }
+    }
+    const localIds = new Set((state.assets || []).map(a => a?.id));
+    const localKeys = new Set((state.assets || []).map(a => assetNameKey(a)));
+    const toPull = [];
+    for (const rItem of remoteList) {
+      if (!rItem?.id || localIds.has(rItem.id) || localKeys.has(assetNameKey(rItem))) continue;
+      if (isAssetLinkedToBoards(rItem, targetBoards)) toPull.push(structuredClone(rItem));
+    }
+    if (!toPull.length) return 0;
+    await restoreMediaRefs(cfg, toPull);
+    const normNew = normalizeWorkspaceState({ boards: [], recent: [], trash: [], assets: toPull }).assets;
+    if (!baselines.assets) baselines.assets = { baseHash: "", remoteSha: lastRemoteAssetsSha, itemHashes: {}, syncedAt: Date.now() };
+    if (!baselines.assets.itemHashes) baselines.assets.itemHashes = {};
+    for (const item of normNew) {
+      state.assets.push(item);
+      const prep = await prepareAssetsPayload([item]);
+      baselines.assets.itemHashes[item.id] = prep.itemHashes[item.id] || "";
+    }
+    return normNew.length;
   }
 
   async function pullSingleBoard(boardId, { interactive = true } = {}) {
@@ -11637,27 +11830,121 @@ initCanvasSearchAndHelpers();
       }
       const incoming = structuredClone(got.data.board);
       await restoreMediaRefs(cfg, incoming);
-      applyRemoteBoardLocally(incoming);
+      const applied = applyRemoteBoardLocally(incoming);
       baselines.boards[boardId] = { baseHash: String(got.data.hash || remoteMeta.hash || ""), remoteSha: got.sha, syncedAt: Date.now() };
+      const linkedAssetsPulled = await pullLinkedAssetsForBoards(cfg, baselines, applied ? [applied] : []);
       saveBaselines(baselines);
       boardStatusMap.set(boardId, "synced");
       pendingConflicts = pendingConflicts.filter(c => !(c.kind === "board" && c.boardId === boardId));
+      if (pendingCloudBoardCount > 0) pendingCloudBoardCount = Math.max(0, pendingCloudBoardCount - 1);
+      if (linkedAssetsPulled > 0) pendingCloudAssetCount = Math.max(0, pendingCloudAssetCount - linkedAssetsPulled);
       recomputeUnsyncedHint();
       commitSaveNow({ nonContent: true });
       saveConfig({ lastSyncAt: Date.now(), lastError: "" });
       if (!$("home").hidden) renderHome();
+      if (linkedAssetsPulled > 0) {
+        if (!$("assets-page").hidden && typeof renderAssetsPage === "function") renderAssetsPage();
+        if (typeof renderAssetDock === "function") renderAssetDock();
+      }
       window.MediaStore?.hydrateState?.(state, () => refreshHydratedMediaUI());
-      if (interactive) showToast(`已从 GitHub 拉取「${incoming.title || "未命名画布"}」`);
-      return { ok: true };
+      if (interactive) {
+        showToast(linkedAssetsPulled > 0
+          ? `已下载「${incoming.title || "未命名画布"}」（并自动同步 ${linkedAssetsPulled} 个关联资产）`
+          : `已从 GitHub 下载「${incoming.title || "未命名画布"}」`);
+      }
+      return { ok: true, linkedAssetsPulled };
     } catch (err) {
-      const msg = String(err?.message || err || "拉取失败");
+      const msg = String(err?.message || err || "下载失败");
       saveConfig({ lastError: msg });
-      if (interactive) showToast(`拉取失败：${msg}`, "error");
+      if (interactive) showToast(`下载失败：${msg}`, "error");
       return { ok: false, error: msg };
     } finally {
       syncInFlight = false;
       syncSidebarButton();
     }
+  }
+
+  async function pullAllCloudBoards({ interactive = true } = {}) {
+    const insp = lastInspection || await inspectStatus({ fetchRemote: true });
+    const pending = (insp?.boards || []).filter(r => r.status === "cloud-only");
+    if (!pending.length) {
+      if (interactive) showToast("没有待下载的云端画布");
+      return { ok: true, count: 0 };
+    }
+    let count = 0;
+    let totalLinkedAssets = 0;
+    for (const r of pending) {
+      const res = await pullSingleBoard(r.id, { interactive: false });
+      if (res.ok) {
+        count++;
+        totalLinkedAssets += res.linkedAssetsPulled || 0;
+      }
+    }
+    if (interactive) {
+      showToast(totalLinkedAssets > 0
+        ? `已下载全部 ${count} 个画布（并自动同步 ${totalLinkedAssets} 个关联资产）`
+        : `已下载全部 ${count} 个画布`);
+    }
+    return { ok: true, count, linkedAssetsPulled: totalLinkedAssets };
+  }
+
+  async function pullSingleAsset(assetId, { interactive = true } = {}) {
+    const cfg = loadConfig();
+    if (!cfg.enabled || !assetId) return { ok: false, error: "参数无效" };
+    if (syncInFlight) return { ok: false, error: "正在同步中，请稍候" };
+    syncInFlight = true;
+    syncSidebarButton();
+    try {
+      const baselines = loadBaselines();
+      const got = await readRepoJson(cfg, "assets.json");
+      if (!got.ok || got.missing || !Array.isArray(got.data?.assets)) throw new Error(got.error || "云端资产库不可用");
+      lastRemoteAssetsList = structuredClone(got.data.assets);
+      lastRemoteAssetsSha = got.sha || "";
+      const target = got.data.assets.find(a => a?.id === assetId);
+      if (!target) throw new Error("云端未找到该资产");
+      const incoming = structuredClone(target);
+      await restoreMediaRefs(cfg, [incoming]);
+      const norm = normalizeWorkspaceState({ boards: [], recent: [], trash: [], assets: [incoming] }).assets[0];
+      if (!norm) throw new Error("资产数据无效");
+      const idx = (state.assets || []).findIndex(a => a.id === norm.id);
+      if (idx >= 0) state.assets[idx] = norm;
+      else state.assets.push(norm);
+      if (!baselines.assets) baselines.assets = { baseHash: "", remoteSha: got.sha || "", itemHashes: {}, syncedAt: Date.now() };
+      if (!baselines.assets.itemHashes) baselines.assets.itemHashes = {};
+      const prep = await prepareAssetsPayload([norm]);
+      baselines.assets.itemHashes[norm.id] = prep.itemHashes[norm.id] || "";
+      saveBaselines(baselines);
+      if (pendingCloudAssetCount > 0) pendingCloudAssetCount = Math.max(0, pendingCloudAssetCount - 1);
+      commitSaveNow({ nonContent: true });
+      if (!$("assets-page").hidden && typeof renderAssetsPage === "function") renderAssetsPage();
+      if (typeof renderAssetDock === "function") renderAssetDock();
+      window.MediaStore?.hydrateState?.(state, () => refreshHydratedMediaUI());
+      if (interactive) showToast(`已下载资产「${norm.name}」`);
+      return { ok: true };
+    } catch (err) {
+      const msg = String(err?.message || err || "下载资产失败");
+      if (interactive) showToast(`下载资产失败：${msg}`, "error");
+      return { ok: false, error: msg };
+    } finally {
+      syncInFlight = false;
+      syncSidebarButton();
+    }
+  }
+
+  async function pullAllCloudAssets({ interactive = true } = {}) {
+    const insp = lastInspection || await inspectStatus({ fetchRemote: true });
+    const pending = (insp?.assets?.rows || []).filter(r => r.status === "cloud-only");
+    if (!pending.length) {
+      if (interactive) showToast("没有待下载的云端资产");
+      return { ok: true, count: 0 };
+    }
+    let count = 0;
+    for (const r of pending) {
+      const res = await pullSingleAsset(r.id, { interactive: false });
+      if (res.ok) count++;
+    }
+    if (interactive) showToast(`已下载全部 ${count} 个云端资产`);
+    return { ok: true, count };
   }
 
   function hasBoardInCloud(boardId) {
@@ -11715,11 +12002,13 @@ initCanvasSearchAndHelpers();
 
   function getStatusSummary() {
     const cfg = loadConfig();
-    if (!cfg.enabled) return { state: "disabled", cfg, conflicts: 0 };
-    if (pendingConflicts.length > 0) return { state: "conflict", cfg, conflicts: pendingConflicts.length };
-    if (cfg.lastError) return { state: "error", cfg, conflicts: 0 };
-    if (syncInFlight || hasLocalUnsyncedHint) return { state: "pending", cfg, conflicts: 0 };
-    return { state: "synced", cfg, conflicts: 0 };
+    if (!cfg.enabled) return { state: "disabled", cfg, conflicts: 0, pendingBoards: 0, pendingAssets: 0 };
+    if (pendingConflicts.length > 0) return { state: "conflict", cfg, conflicts: pendingConflicts.length, pendingBoards: pendingCloudBoardCount, pendingAssets: pendingCloudAssetCount };
+    if (cfg.lastError) return { state: "error", cfg, conflicts: 0, pendingBoards: pendingCloudBoardCount, pendingAssets: pendingCloudAssetCount };
+    if (syncInFlight || hasLocalUnsyncedHint || pendingCloudBoardCount > 0 || pendingCloudAssetCount > 0) {
+      return { state: "pending", cfg, conflicts: 0, pendingBoards: pendingCloudBoardCount, pendingAssets: pendingCloudAssetCount };
+    }
+    return { state: "synced", cfg, conflicts: 0, pendingBoards: 0, pendingAssets: 0 };
   }
 
   function syncSidebarButton(localCloudInspection = null) {
@@ -11738,7 +12027,16 @@ initCanvasSearchAndHelpers();
       } else if (gh.state === "error") {
         homeBtn.title = `GitHub 同步暂未完成：${gh.cfg.lastError}（点击重试）`;
       } else if (gh.state === "pending") {
-        homeBtn.title = syncInFlight ? `正在同步至 GitHub（${repoLabel}）…` : `有待同步的改动 · 点击立即同步至 GitHub`;
+        if (syncInFlight) {
+          homeBtn.title = `正在同步至 GitHub（${repoLabel}）…`;
+        } else if (gh.pendingBoards > 0 || gh.pendingAssets > 0) {
+          const dlParts = [];
+          if (gh.pendingBoards > 0) dlParts.push(`${gh.pendingBoards} 个画布`);
+          if (gh.pendingAssets > 0) dlParts.push(`${gh.pendingAssets} 个资产`);
+          homeBtn.title = `云端有 ${dlParts.join("、")}待下载 · 点击查看`;
+        } else {
+          homeBtn.title = `有待同步的改动 · 点击立即同步至 GitHub`;
+        }
       } else {
         homeBtn.title = `GitHub 跨端已同步（${repoLabel}）\n上次同步：${formatDesktopTime(gh.cfg.lastSyncAt)}`;
       }
@@ -11971,6 +12269,8 @@ initCanvasSearchAndHelpers();
       let pulledCount = 0;
       let pushedCount = 0;
       let stateChangedLocally = false;
+      let nextPendingBoards = 0;
+      let nextPendingAssets = 0;
 
       // 1. Sync every board (3-way baseline comparison + same-title collision matching)
       const localMap = new Map();
@@ -12062,20 +12362,11 @@ initCanvasSearchAndHelpers();
         }
 
         if (!localBoard && remoteMeta) {
-          // Cloud-only board -> pull locally (skip if user intentionally moved to trash)
+          // Cloud-only board -> DO NOT auto-download; surface as pending download ("几个画布待下载")
           const inLocalTrash = (state.trash || []).some(t => t?.id === bid);
           if (inLocalTrash) continue;
-          const fileName = remoteMeta.file || await safeBoardFileName(bid);
-          const got = await readRepoJson(cfg, `boards/${fileName}`);
-          if (got.ok && !got.missing && got.data?.board) {
-            const incoming = structuredClone(got.data.board);
-            await restoreMediaRefs(cfg, incoming);
-            applyRemoteBoardLocally(incoming);
-            baselines.boards[bid] = { baseHash: String(got.data.hash || remoteMeta.hash || ""), remoteSha: got.sha, syncedAt: Date.now() };
-            boardStatusMap.set(bid, "synced");
-            pulledCount++;
-            stateChangedLocally = true;
-          }
+          boardStatusMap.set(bid, "cloud-only");
+          nextPendingBoards++;
           continue;
         }
 
@@ -12145,12 +12436,11 @@ initCanvasSearchAndHelpers();
         }
       }
 
-      // 2. Sync Global Assets (smart per-asset-ID 3-way auto-merge!)
+      // 2. Sync Assets individually (per-asset 3-way reconcile: only linked cloud-only assets auto-download; unlinked stay pending download!)
       let pushedAssetsMeta = null;
       const localAssetsPrep = await prepareAssetsPayload(state.assets || []);
       const remoteAssetsMeta = remoteIndex.assets || null;
-      const remoteAssetsHash = String(remoteAssetsMeta?.hash || "");
-      const baseAssetsHash = baselines.assets?.baseHash || "";
+      const syncedLocalBoards = (state.boards || []).filter(b => b && b.syncEnabled !== false);
 
       if (!remoteAssetsMeta && (state.assets || []).length > 0) {
         await ensureMediaUploaded(cfg, localAssetsPrep.mediaMap);
@@ -12164,119 +12454,198 @@ initCanvasSearchAndHelpers();
         if (put.ok) {
           pushedAssetsMeta = { hash: localAssetsPrep.hash, count: localAssetsPrep.clean.length, updatedAt: Date.now(), updatedBy: cfg.deviceName };
           baselines.assets = { baseHash: localAssetsPrep.hash, remoteSha: put.sha, itemHashes: localAssetsPrep.itemHashes, syncedAt: Date.now() };
+          lastRemoteAssetsList = structuredClone(localAssetsPrep.clean);
+          lastRemoteAssetsSha = put.sha || "";
           pushedCount++;
         }
-      } else if (remoteAssetsMeta && localAssetsPrep.hash !== remoteAssetsHash) {
-        const localChanged = !baseAssetsHash || localAssetsPrep.hash !== baseAssetsHash;
-        const remoteChanged = !baseAssetsHash || remoteAssetsHash !== baseAssetsHash;
+      } else if (remoteAssetsMeta) {
+        const got = await readRepoJson(cfg, "assets.json");
+        if (got.ok && !got.missing && Array.isArray(got.data?.assets)) {
+          const remoteRawList = structuredClone(got.data.assets);
+          lastRemoteAssetsList = structuredClone(remoteRawList);
+          lastRemoteAssetsSha = got.sha || "";
 
-        if (localChanged && !remoteChanged) {
-          await ensureMediaUploaded(cfg, localAssetsPrep.mediaMap);
-          const curRemote = await readRepoJson(cfg, "assets.json");
-          const put = await writeRepoJson(cfg, "assets.json", {
-            version: 1,
-            hash: localAssetsPrep.hash,
-            updatedAt: Date.now(),
-            updatedBy: cfg.deviceName,
-            assets: localAssetsPrep.clean,
-          }, curRemote.sha || "", `Update assets from ${cfg.deviceName}`);
-          if (put.ok) {
-            pushedAssetsMeta = { hash: localAssetsPrep.hash, count: localAssetsPrep.clean.length, updatedAt: Date.now(), updatedBy: cfg.deviceName };
-            baselines.assets = { baseHash: localAssetsPrep.hash, remoteSha: put.sha, itemHashes: localAssetsPrep.itemHashes, syncedAt: Date.now() };
-            pushedCount++;
+          const remoteById = new Map();
+          const remoteItemHashes = {};
+          for (const a of remoteRawList) {
+            if (!a?.id) continue;
+            remoteById.set(a.id, a);
+            const copy = structuredClone(a);
+            delete copy.updated;
+            remoteItemHashes[a.id] = await sha256Hex(JSON.stringify(copy));
           }
-        } else if (!localChanged && remoteChanged) {
-          const got = await readRepoJson(cfg, "assets.json");
-          if (got.ok && !got.missing && Array.isArray(got.data?.assets)) {
-            const incomingAssets = structuredClone(got.data.assets);
-            await restoreMediaRefs(cfg, incomingAssets);
-            state.assets = normalizeWorkspaceState({ boards: [], recent: [], trash: [], assets: incomingAssets }).assets;
-            const postPrep = await prepareAssetsPayload(state.assets);
-            baselines.assets = { baseHash: postPrep.hash, remoteSha: got.sha, itemHashes: postPrep.itemHashes, syncedAt: Date.now() };
-            pulledCount++;
+          const localById = new Map((localAssetsPrep.clean || []).map(a => [a.id, a]));
+          const baseItemHashes = baselines.assets?.itemHashes || {};
+
+          const handledLocalAids = new Set();
+          const handledRemoteAids = new Set();
+          const nextLocalAssets = [];
+          const nextCloudAssets = [];
+          const nextBaseItemHashes = { ...baseItemHashes };
+          const assetConflicts = [];
+          let localAssetsChanged = false;
+          let cloudAssetsChanged = false;
+
+          // 2a. Match unmatched local & remote assets with the same kind + name
+          const unmatchedRemoteByName = new Map();
+          for (const [rid, rItem] of remoteById.entries()) {
+            if (localById.has(rid)) continue;
+            const k = assetNameKey(rItem);
+            if (k && !unmatchedRemoteByName.has(k)) unmatchedRemoteByName.set(k, { rid, rItem });
+          }
+          for (const [lid, lItem] of localById.entries()) {
+            if (remoteById.has(lid)) continue;
+            const k = assetNameKey(lItem);
+            if (!k || !unmatchedRemoteByName.has(k)) continue;
+            const { rid, rItem } = unmatchedRemoteByName.get(k);
+            unmatchedRemoteByName.delete(k);
+            handledLocalAids.add(lid);
+            handledRemoteAids.add(rid);
+            const lHash = localAssetsPrep.itemHashes[lid] || "";
+            const rHash = remoteItemHashes[rid] || "";
+            if (lHash === rHash) {
+              const unified = structuredClone(lItem);
+              unified.id = rid;
+              nextLocalAssets.push(unified);
+              nextCloudAssets.push(unified);
+              nextBaseItemHashes[rid] = lHash;
+              localAssetsChanged = true;
+            } else {
+              assetConflicts.push({
+                kind: "asset",
+                assetId: rid,
+                localAssetId: lid,
+                sameNameMatch: true,
+                title: lItem.name || rItem.name || "未命名资产",
+                localAsset: lItem,
+                remoteAsset: rItem,
+                localDevice: cfg.deviceName,
+                remoteDevice: got.data?.updatedBy || remoteAssetsMeta.updatedBy || "另一设备",
+                remoteUpdatedAt: got.data?.updatedAt || remoteAssetsMeta.updatedAt || Date.now(),
+                remoteSha: got.sha,
+              });
+              nextLocalAssets.push(lItem);
+              nextCloudAssets.push(rItem);
+            }
+          }
+
+          // 2b. Reconcile all remaining assets individually
+          const allAssetIds = new Set([...localById.keys(), ...remoteById.keys()]);
+          for (const aid of allAssetIds) {
+            if (handledLocalAids.has(aid) || handledRemoteAids.has(aid)) continue;
+            const lItem = localById.get(aid) || null;
+            const rItem = remoteById.get(aid) || null;
+            const lHash = localAssetsPrep.itemHashes[aid] || "";
+            const rHash = remoteItemHashes[aid] || "";
+            const bHash = baseItemHashes[aid] || "";
+
+            if (lItem && !rItem) {
+              if (!bHash) {
+                // Brand new local asset -> upload to cloud!
+                nextLocalAssets.push(lItem);
+                nextCloudAssets.push(lItem);
+                nextBaseItemHashes[aid] = lHash;
+                cloudAssetsChanged = true;
+              } else if (lHash !== bHash) {
+                // Remote deleted it, but local modified it -> keep local & re-upload
+                nextLocalAssets.push(lItem);
+                nextCloudAssets.push(lItem);
+                nextBaseItemHashes[aid] = lHash;
+                cloudAssetsChanged = true;
+              } else {
+                // Remote deleted it and local untouched -> remove locally
+                delete nextBaseItemHashes[aid];
+                localAssetsChanged = true;
+              }
+            } else if (!lItem && rItem) {
+              if (isAssetLinkedToBoards(rItem, syncedLocalBoards)) {
+                // Linked to a synced local board -> auto-download immediately!
+                nextLocalAssets.push(rItem);
+                nextCloudAssets.push(rItem);
+                nextBaseItemHashes[aid] = rHash;
+                localAssetsChanged = true;
+                pulledCount++;
+              } else {
+                // Unlinked cloud-only asset -> keep in cloud (never delete!), do NOT auto-download; count as pending download!
+                nextCloudAssets.push(rItem);
+                nextPendingAssets++;
+              }
+            } else if (lItem && rItem) {
+              if (lHash === rHash) {
+                nextLocalAssets.push(lItem);
+                nextCloudAssets.push(lItem);
+                nextBaseItemHashes[aid] = lHash;
+              } else if (bHash && lHash === bHash) {
+                // Only remote changed -> pull this asset!
+                nextLocalAssets.push(rItem);
+                nextCloudAssets.push(rItem);
+                nextBaseItemHashes[aid] = rHash;
+                localAssetsChanged = true;
+                pulledCount++;
+              } else if (bHash && rHash === bHash) {
+                // Only local changed -> push this asset!
+                nextLocalAssets.push(lItem);
+                nextCloudAssets.push(lItem);
+                nextBaseItemHashes[aid] = lHash;
+                cloudAssetsChanged = true;
+              } else {
+                // Both sides edited the SAME asset -> conflict ONLY for this asset!
+                assetConflicts.push({
+                  kind: "asset",
+                  assetId: aid,
+                  title: lItem.name || rItem.name || "未命名资产",
+                  localAsset: lItem,
+                  remoteAsset: rItem,
+                  localDevice: cfg.deviceName,
+                  remoteDevice: got.data?.updatedBy || remoteAssetsMeta.updatedBy || "另一设备",
+                  remoteUpdatedAt: got.data?.updatedAt || remoteAssetsMeta.updatedAt || Date.now(),
+                  remoteSha: got.sha,
+                });
+                nextLocalAssets.push(lItem);
+                nextCloudAssets.push(rItem);
+              }
+            }
+          }
+
+          if (assetConflicts.length > 0) conflicts.push(...assetConflicts);
+
+          if (localAssetsChanged) {
+            const hydratedLocal = structuredClone(nextLocalAssets);
+            await restoreMediaRefs(cfg, hydratedLocal);
+            state.assets = normalizeWorkspaceState({ boards: [], recent: [], trash: [], assets: hydratedLocal }).assets;
             stateChangedLocally = true;
           }
-        } else {
-          // Both sides edited assets -> perform per-item 3-way auto-merge!
-          const got = await readRepoJson(cfg, "assets.json");
-          if (got.ok && !got.missing && Array.isArray(got.data?.assets)) {
-            const remoteRawList = structuredClone(got.data.assets);
-            const remoteById = new Map();
-            const remoteItemHashes = {};
-            for (const a of remoteRawList) {
-              if (!a?.id) continue;
-              remoteById.set(a.id, a);
-              const copy = structuredClone(a);
-              delete copy.updated;
-              remoteItemHashes[a.id] = await sha256Hex(JSON.stringify(copy));
-            }
-            const localById = new Map((localAssetsPrep.clean || []).map(a => [a.id, a]));
-            const baseItemHashes = baselines.assets?.itemHashes || {};
-            const allIds = new Set([...localById.keys(), ...remoteById.keys()]);
-            const merged = [];
-            const assetConflicts = [];
 
-            for (const aid of allIds) {
-              const lItem = localById.get(aid) || null;
-              const rItem = remoteById.get(aid) || null;
-              const lHash = localAssetsPrep.itemHashes[aid] || "";
-              const rHash = remoteItemHashes[aid] || "";
-              const bHash = baseItemHashes[aid] || "";
-
-              if (lItem && !rItem) {
-                // Only local has it: if it existed in baseline, remote deleted it; else local added it
-                if (!bHash) merged.push(lItem);
-              } else if (!lItem && rItem) {
-                if (!bHash) merged.push(rItem);
-              } else if (lItem && rItem) {
-                if (lHash === rHash) {
-                  merged.push(lItem);
-                } else if (bHash && lHash === bHash) {
-                  merged.push(rItem);
-                } else if (bHash && rHash === bHash) {
-                  merged.push(lItem);
-                } else {
-                  assetConflicts.push({
-                    kind: "asset",
-                    assetId: aid,
-                    title: lItem.name || rItem.name || "未命名资产",
-                    localAsset: lItem,
-                    remoteAsset: rItem,
-                    localDevice: cfg.deviceName,
-                    remoteDevice: got.data?.updatedBy || remoteAssetsMeta.updatedBy || "另一设备",
-                    remoteUpdatedAt: got.data?.updatedAt || remoteAssetsMeta.updatedAt || Date.now(),
-                    remoteSha: got.sha,
-                  });
-                  merged.push(lItem);
-                }
-              }
-            }
-
-            if (assetConflicts.length > 0) {
-              conflicts.push(...assetConflicts);
-            } else {
-              // Auto-merge succeeded with zero conflicts!
-              const hydratedMerged = structuredClone(merged);
-              await restoreMediaRefs(cfg, hydratedMerged);
-              state.assets = normalizeWorkspaceState({ boards: [], recent: [], trash: [], assets: hydratedMerged }).assets;
-              const finalPrep = await prepareAssetsPayload(state.assets);
-              await ensureMediaUploaded(cfg, finalPrep.mediaMap);
-              const put = await writeRepoJson(cfg, "assets.json", {
-                version: 1,
-                hash: finalPrep.hash,
-                updatedAt: Date.now(),
-                updatedBy: cfg.deviceName,
-                assets: finalPrep.clean,
-              }, got.sha || "", `Merge assets from ${cfg.deviceName}`);
-              if (put.ok) {
-                pushedAssetsMeta = { hash: finalPrep.hash, count: finalPrep.clean.length, updatedAt: Date.now(), updatedBy: cfg.deviceName };
-                baselines.assets = { baseHash: finalPrep.hash, remoteSha: put.sha, itemHashes: finalPrep.itemHashes, syncedAt: Date.now() };
-                pulledCount++;
-                pushedCount++;
-                stateChangedLocally = true;
-              }
+          if (cloudAssetsChanged) {
+            // Upload only changed/new local assets while preserving all un-downloaded cloud-only assets!
+            await ensureMediaUploaded(cfg, localAssetsPrep.mediaMap);
+            const sortedCloud = nextCloudAssets.slice().sort((a, b) => String(a.id || "").localeCompare(String(b.id || ""))).map(a => {
+              const c = structuredClone(a);
+              delete c.updated;
+              return c;
+            });
+            const nextCloudHash = await sha256Hex(JSON.stringify(sortedCloud));
+            const put = await writeRepoJson(cfg, "assets.json", {
+              version: 1,
+              hash: nextCloudHash,
+              updatedAt: Date.now(),
+              updatedBy: cfg.deviceName,
+              assets: nextCloudAssets,
+            }, got.sha || "", `Sync assets from ${cfg.deviceName}`);
+            if (put.ok) {
+              pushedAssetsMeta = { hash: nextCloudHash, count: nextCloudAssets.length, updatedAt: Date.now(), updatedBy: cfg.deviceName };
+              lastRemoteAssetsList = structuredClone(nextCloudAssets);
+              lastRemoteAssetsSha = put.sha || "";
+              pushedCount++;
             }
           }
+
+          baselines.assets = {
+            baseHash: pushedAssetsMeta?.hash || remoteAssetsMeta.hash || "",
+            remoteSha: lastRemoteAssetsSha || got.sha || "",
+            itemHashes: nextBaseItemHashes,
+            syncedAt: Date.now(),
+          };
         }
       }
 
@@ -12305,6 +12674,8 @@ initCanvasSearchAndHelpers();
       }
 
       pendingConflicts = conflicts;
+      pendingCloudBoardCount = nextPendingBoards;
+      pendingCloudAssetCount = nextPendingAssets;
       hasLocalUnsyncedHint = conflicts.length > 0;
       saveConfig({ lastSyncAt: Date.now(), lastError: "" });
       if (!$("home").hidden) renderHome();
@@ -12313,18 +12684,25 @@ initCanvasSearchAndHelpers();
       if (conflicts.length > 0) {
         if (interactive) openConflictDialog(conflicts);
         else showToast(`GitHub 同步检测到 ${conflicts.length} 处冲突，请点左下角云朵处理`, "error");
-        return { ok: true, pushedCount, pulledCount, conflicts };
+        return { ok: true, pushedCount, pulledCount, pendingCloudBoards: nextPendingBoards, pendingCloudAssets: nextPendingAssets, conflicts };
       }
+
+      const dlHints = [];
+      if (nextPendingBoards > 0) dlHints.push(`${nextPendingBoards} 个画布待下载`);
+      if (nextPendingAssets > 0) dlHints.push(`${nextPendingAssets} 个资产待下载`);
 
       if (pulledCount > 0 || pushedCount > 0) {
         const parts = [];
         if (pulledCount) parts.push(`拉取 ${pulledCount} 项`);
         if (pushedCount) parts.push(`上传 ${pushedCount} 项`);
-        showToast(`GitHub 跨端同步完成（${parts.join("，")}）`);
+        const suffix = dlHints.length ? ` · 另有 ${dlHints.join("、")}` : "";
+        showToast(`GitHub 同步完成（${parts.join("，")}）${suffix}`);
+      } else if (dlHints.length > 0 && interactive) {
+        showToast(`云端有 ${dlHints.join("、")}，点击左下角云朵可选择下载`);
       } else if (interactive && !silentUpToDate) {
-        showToast("所有画布与资产库均已是最新状态");
+        showToast("已关联画布与资产均已是最新状态");
       }
-      return { ok: true, pushedCount, pulledCount, conflicts: [] };
+      return { ok: true, pushedCount, pulledCount, pendingCloudBoards: nextPendingBoards, pendingCloudAssets: nextPendingAssets, conflicts: [] };
     } catch (err) {
       const msg = String(err?.message || err || "同步失败");
       saveConfig({ lastError: msg });
@@ -12399,10 +12777,15 @@ initCanvasSearchAndHelpers();
         }
       }
     } else if (item.kind === "asset") {
-      const idx = (state.assets || []).findIndex(a => a.id === item.assetId);
-      if (choice === "remote") {
+      const targetLocalId = item.sameNameMatch && item.localAssetId ? item.localAssetId : item.assetId;
+      const idx = (state.assets || []).findIndex(a => a.id === targetLocalId || a.id === item.assetId);
+      if (choice === "local") {
+        if (item.sameNameMatch && item.localAssetId && idx >= 0) {
+          state.assets[idx].id = item.assetId;
+        }
+      } else if (choice === "remote") {
         const incoming = structuredClone(item.remoteAsset);
-        await restoreMediaRefs(cfg, incoming);
+        await restoreMediaRefs(cfg, [incoming]);
         if (idx >= 0) state.assets[idx] = incoming;
         else state.assets.push(incoming);
       } else if (choice === "both") {
@@ -12410,26 +12793,45 @@ initCanvasSearchAndHelpers();
         copy.id = createId();
         copy.name = `${item.title}（${cfg.deviceName}副本）`;
         const incoming = structuredClone(item.remoteAsset);
-        await restoreMediaRefs(cfg, incoming);
+        await restoreMediaRefs(cfg, [incoming]);
         if (idx >= 0) state.assets[idx] = incoming;
         else state.assets.push(incoming);
         state.assets.push(copy);
       }
-      // Push resolved assets list
+      // Push resolved local assets while preserving any untouched cloud-only assets!
       const prep = await prepareAssetsPayload(state.assets || []);
       await ensureMediaUploaded(cfg, prep.mediaMap);
       const curRemote = await readRepoJson(cfg, "assets.json");
+      const remoteExisting = curRemote.ok && !curRemote.missing && Array.isArray(curRemote.data?.assets) ? curRemote.data.assets : [];
+      const localIdSet = new Set(prep.clean.map(a => a.id));
+      const mergedCloudAssets = [...prep.clean];
+      for (const r of remoteExisting) {
+        if (r?.id && !localIdSet.has(r.id) && r.id !== targetLocalId) mergedCloudAssets.push(r);
+      }
+      const sortedCloud = mergedCloudAssets.slice().sort((a, b) => String(a.id || "").localeCompare(String(b.id || ""))).map(a => {
+        const c = structuredClone(a);
+        delete c.updated;
+        return c;
+      });
+      const cloudHash = await sha256Hex(JSON.stringify(sortedCloud));
       const put = await writeRepoJson(cfg, "assets.json", {
         version: 1,
-        hash: prep.hash,
+        hash: cloudHash,
         updatedAt: Date.now(),
         updatedBy: cfg.deviceName,
-        assets: prep.clean,
+        assets: mergedCloudAssets,
       }, curRemote.sha || "", `Resolve asset conflict from ${cfg.deviceName}`);
       if (!put.ok) throw new Error(put.error);
-      baselines.assets = { baseHash: prep.hash, remoteSha: put.sha, itemHashes: prep.itemHashes, syncedAt: Date.now() };
+      lastRemoteAssetsList = structuredClone(mergedCloudAssets);
+      lastRemoteAssetsSha = put.sha || "";
+      baselines.assets = {
+        baseHash: cloudHash,
+        remoteSha: put.sha,
+        itemHashes: { ...(baselines.assets?.itemHashes || {}), ...prep.itemHashes },
+        syncedAt: Date.now(),
+      };
       await saveIndexWithRetry(cfg, indexObj => {
-        indexObj.assets = { hash: prep.hash, count: prep.clean.length, updatedAt: Date.now(), updatedBy: cfg.deviceName };
+        indexObj.assets = { hash: cloudHash, count: mergedCloudAssets.length, updatedAt: Date.now(), updatedBy: cfg.deviceName };
       }, baselines);
     }
 
@@ -12753,23 +13155,44 @@ initCanvasSearchAndHelpers();
     const topActs = make("div", "desktop-settings-actions");
     const listWrap = make("ul", "sync-board-list");
     listWrap.append(make("li", "sync-guide-box", "正在比对本机画布与 GitHub 私有仓状态…"));
+    let showAllSyncedAssets = false;
 
     const renderListFromInspection = inspected => {
       const latestCfg = loadConfig();
-      metaLine.textContent = `设备名「${latestCfg.deviceName}」· 上次同步：${formatDesktopTime(latestCfg.lastSyncAt)} · 本地修改默认暂存本机，按 Ctrl+S 上传云端`;
+      const cloudBoards = (inspected?.boards || []).filter(r => r.status === "cloud-only");
+      const linkedBoards = (inspected?.boards || []).filter(r => r.status !== "cloud-only");
+      const allAssetRows = inspected?.assets?.rows || [];
+      const cloudAssets = allAssetRows.filter(r => r.status === "cloud-only");
+      const linkedAssets = allAssetRows.filter(r => r.status !== "cloud-only");
 
-      const statusTextMap = {
-        synced: "全部已同步",
-        pending: "有云端更新或本地改动",
-        conflict: "存在冲突待处理",
-        error: "连接暂未完成",
-      };
+      const dlSummaryParts = [];
+      if (cloudBoards.length > 0) dlSummaryParts.push(`${cloudBoards.length} 个画布待下载`);
+      if (cloudAssets.length > 0) dlSummaryParts.push(`${cloudAssets.length} 个资产待下载`);
+
+      metaLine.textContent = dlSummaryParts.length
+        ? `设备名「${latestCfg.deviceName}」· 云端有 ${dlSummaryParts.join("、")}（默认不自动下载，可下方按需下载）`
+        : `设备名「${latestCfg.deviceName}」· 上次同步：${formatDesktopTime(latestCfg.lastSyncAt)} · 已关联工程直接同步，本机修改按 Ctrl+S 上传`;
+
       const ov = inspected?.overallStatus || "synced";
-      statusPill.textContent = statusTextMap[ov] || "已连接";
-      statusPill.className = `sync-pill ${ov === "synced" ? "is-synced" : (ov === "conflict" || ov === "error") ? "is-conflict" : "is-pending"}`;
+      if (ov === "conflict") {
+        statusPill.textContent = "存在冲突待处理";
+        statusPill.className = "sync-pill is-conflict";
+      } else if (ov === "error") {
+        statusPill.textContent = "连接暂未完成";
+        statusPill.className = "sync-pill is-conflict";
+      } else if (dlSummaryParts.length > 0) {
+        statusPill.textContent = dlSummaryParts.join(" · ");
+        statusPill.className = "sync-pill is-cloud";
+      } else if (ov === "pending") {
+        statusPill.textContent = "有待同步改动";
+        statusPill.className = "sync-pill is-pending";
+      } else {
+        statusPill.textContent = "全部已同步";
+        statusPill.className = "sync-pill is-synced";
+      }
 
       topActs.replaceChildren();
-      const syncNowBtn = button("立即全量同步", async () => {
+      const syncNowBtn = button("同步已关联项", async () => {
         syncNowBtn.disabled = true;
         syncNowBtn.textContent = "同步中…";
         await syncAll({ interactive: true, silentUpToDate: false });
@@ -12801,6 +13224,8 @@ initCanvasSearchAndHelpers();
         button("停用同步", () => {
           saveConfig({ enabled: false, lastError: "" });
           pendingConflicts = [];
+          pendingCloudBoardCount = 0;
+          pendingCloudAssetCount = 0;
           hasLocalUnsyncedHint = false;
           boardStatusMap.clear();
           lastInspection = null;
@@ -12821,16 +13246,115 @@ initCanvasSearchAndHelpers();
         synced: ["已同步", "is-synced"],
         "local-newer": ["待上传", "is-pending"],
         "remote-newer": ["云端有新版", "is-pending"],
-        "cloud-only": ["仅在云端", "is-cloud"],
+        "cloud-only": ["待下载", "is-cloud"],
         conflict: ["有冲突", "is-conflict"],
         "local-only": ["仅存本机", "is-local"],
       };
 
-      const rows = inspected?.boards || [];
-      if (!rows.length) {
-        listWrap.append(make("li", "sync-guide-box", "本机和云端还没有画布，新建画布后将默认参与 GitHub 跨端同步。"));
+      // Group 1A: Cloud-only boards pending download
+      if (cloudBoards.length > 0) {
+        const hd = make("li", "gh-sync-section-head is-pending-dl");
+        hd.dataset.pendingBoardsBanner = String(cloudBoards.length);
+        hd.append(
+          make("span", "", `有 ${cloudBoards.length} 个画布待下载（云端新增，默认不同步）`),
+          button("全部下载", async () => {
+            await pullAllCloudBoards({ interactive: true });
+            if ($("dialog")?.open) {
+              const next = await inspectStatus({ fetchRemote: true });
+              renderListFromInspection(next);
+            }
+          }, "primary")
+        );
+        listWrap.append(hd);
+
+        for (const row of cloudBoards) {
+          const li = make("li", "sync-board-row");
+          li.dataset.syncBoardRow = row.id;
+          li.dataset.cloudOnlyBoard = row.id;
+          const meta = make("div", "sync-board-meta");
+          const subParts = [`${row.noteCount} 张纸片`];
+          if (row.charCount) subParts.push(`${row.charCount} 字`);
+          if (row.remoteUpdated) subParts.push(`云端 ${formatShortTime(row.remoteUpdated)}${row.remoteBy ? `（${row.remoteBy}）` : ""}`);
+          meta.append(
+            make("span", "sync-board-title", row.title),
+            make("span", "sync-board-sub", subParts.join(" · "))
+          );
+          const acts = make("div", "sync-board-actions");
+          acts.append(
+            make("span", "sync-pill is-cloud", "待下载"),
+            button("下载", async () => {
+              await pullSingleBoard(row.id, { interactive: true });
+              if ($("dialog")?.open) {
+                const next = await inspectStatus({ fetchRemote: true });
+                renderListFromInspection(next);
+              }
+            }, "primary"),
+            button("删除云端", async () => {
+              if (!confirm(`确定要从 GitHub 云端永久删除「${row.title}」吗？此操作无法撤销。`)) return;
+              await deleteBoardFromCloud(row.id, { interactive: true });
+              if ($("dialog")?.open) {
+                const next = await inspectStatus({ fetchRemote: true });
+                renderListFromInspection(next);
+              }
+            }, "danger")
+          );
+          li.append(meta, acts);
+          listWrap.append(li);
+        }
+      }
+
+      // Group 1B: Cloud-only unlinked assets pending download
+      if (cloudAssets.length > 0) {
+        const ahd = make("li", "gh-sync-section-head is-pending-dl");
+        ahd.dataset.pendingAssetsBanner = String(cloudAssets.length);
+        ahd.append(
+          make("span", "", `有 ${cloudAssets.length} 个资产待下载（未关联当前画布，可按需下载）`),
+          button("全部下载资产", async () => {
+            await pullAllCloudAssets({ interactive: true });
+            if ($("dialog")?.open) {
+              const next = await inspectStatus({ fetchRemote: true });
+              renderListFromInspection(next);
+            }
+          }, "primary")
+        );
+        listWrap.append(ahd);
+
+        for (const aRow of cloudAssets) {
+          const li = make("li", "sync-board-row");
+          li.dataset.cloudOnlyAsset = aRow.id;
+          const meta = make("div", "sync-board-meta");
+          const sub = [assetKindLabel(aRow.kind)];
+          if (aRow.project) sub.push(`项目：${aRow.project}`);
+          if (aRow.summary) sub.push(aRow.summary);
+          meta.append(
+            make("span", "sync-board-title", aRow.name),
+            make("span", "sync-board-sub", sub.join(" · "))
+          );
+          const acts = make("div", "sync-board-actions");
+          acts.append(
+            make("span", "sync-pill is-cloud", "待下载"),
+            button("下载", async () => {
+              await pullSingleAsset(aRow.id, { interactive: true });
+              if ($("dialog")?.open) {
+                const next = await inspectStatus({ fetchRemote: true });
+                renderListFromInspection(next);
+              }
+            }, "primary")
+          );
+          li.append(meta, acts);
+          listWrap.append(li);
+        }
+      }
+
+      // Group 2: Linked local boards
+      const bHead = make("li", "gh-sync-section-head");
+      bHead.append(make("span", "", `已关联画布（${linkedBoards.length}）`));
+      listWrap.append(bHead);
+
+      if (!linkedBoards.length) {
+        listWrap.append(make("li", "sync-guide-box", "本机暂无画布，可从上方下载云端画布或新建画布。"));
       } else {
-        for (const row of rows) {
+        for (const row of linkedBoards) {
           const li = make("li", `sync-board-row${row.status === "conflict" ? " is-conflict" : ""}`);
           li.dataset.syncBoardRow = row.id;
 
@@ -12876,7 +13400,7 @@ initCanvasSearchAndHelpers();
           const acts = make("div", "sync-board-actions");
           acts.append(make("span", `sync-pill ${pCls}`, pTxt));
 
-          if (row.status === "cloud-only" || row.status === "remote-newer") {
+          if (row.status === "remote-newer") {
             acts.append(button("拉取", async () => {
               await pullSingleBoard(row.id, { interactive: true });
               if ($("dialog")?.open) {
@@ -12884,16 +13408,6 @@ initCanvasSearchAndHelpers();
                 renderListFromInspection(next);
               }
             }, "primary"));
-            if (row.status === "cloud-only") {
-              acts.append(button("删除云端", async () => {
-                if (!confirm(`确定要从 GitHub 云端永久删除「${row.title}」吗？此操作无法撤销。`)) return;
-                await deleteBoardFromCloud(row.id, { interactive: true });
-                if ($("dialog")?.open) {
-                  const next = await inspectStatus({ fetchRemote: true });
-                  renderListFromInspection(next);
-                }
-              }, "danger"));
-            }
           } else if (row.status === "local-newer") {
             acts.append(button("上传", async () => {
               const b = state.boards.find(x => x.id === row.id);
@@ -12920,33 +13434,67 @@ initCanvasSearchAndHelpers();
         }
       }
 
-      // Global Assets Library row
-      const aInfo = inspected?.assets || { status: "synced", localCount: (state.assets || []).length, remoteCount: 0 };
-      const aRow = make("li", `sync-board-row${aInfo.status === "conflict" ? " is-conflict" : ""}`);
-      aRow.dataset.syncAssetsRow = "1";
-      const aMeta = make("div", "sync-board-meta");
-      const aSub = [`本机 ${aInfo.localCount} 项`, `云端 ${aInfo.remoteCount} 项`];
-      if (aInfo.remoteUpdated) {
-        aSub.push(`更新 ${formatShortTime(aInfo.remoteUpdated)}${aInfo.remoteBy ? `（${aInfo.remoteBy}）` : ""}`);
+      // Group 3: Individual linked assets (only conflicted/pending shown expanded by default; synced summarized cleanly)
+      const activeAssets = linkedAssets.filter(r => r.status !== "synced");
+      const syncedAssets = linkedAssets.filter(r => r.status === "synced");
+      const aHead = make("li", "gh-sync-section-head");
+      aHead.append(make("span", "", `已关联资产（${linkedAssets.length}）`));
+      listWrap.append(aHead);
+
+      const renderAssetRow = aRow => {
+        const li = make("li", `sync-board-row${aRow.status === "conflict" ? " is-conflict" : ""}`);
+        li.dataset.syncAssetRow = aRow.id;
+        const meta = make("div", "sync-board-meta");
+        const sub = [assetKindLabel(aRow.kind)];
+        if (aRow.project) sub.push(`项目：${aRow.project}`);
+        if (aRow.summary) sub.push(aRow.summary);
+        meta.append(
+          make("span", "sync-board-title", aRow.name),
+          make("span", "sync-board-sub", sub.join(" · "))
+        );
+        const [aTxt, aCls] = pillMeta[aRow.status] || ["已同步", "is-synced"];
+        const acts = make("div", "sync-board-actions");
+        acts.append(make("span", `sync-pill ${aCls}`, aTxt));
+        if (aRow.status === "conflict") {
+          acts.append(button("处理冲突", async () => {
+            const hit = pendingConflicts.find(c => c.kind === "asset" && (c.assetId === aRow.id || c.localAssetId === aRow.id || (aRow.remoteId && c.assetId === aRow.remoteId)));
+            if (hit) {
+              openConflictDialog([hit, ...pendingConflicts.filter(c => c !== hit)]);
+              return;
+            }
+            await syncAll({ interactive: true, silentUpToDate: false });
+          }, "danger-primary"));
+        } else if (aRow.status !== "synced") {
+          acts.append(button("同步", async () => {
+            await syncAll({ interactive: true, silentUpToDate: false });
+            if ($("dialog")?.open) {
+              const next = await inspectStatus({ fetchRemote: true });
+              renderListFromInspection(next);
+            }
+          }));
+        }
+        li.append(meta, acts);
+        listWrap.append(li);
+      };
+
+      for (const aRow of activeAssets) renderAssetRow(aRow);
+      if (syncedAssets.length > 0) {
+        const sum = make("li", "gh-sync-assets-summary");
+        sum.dataset.syncAssetsRow = "1";
+        sum.append(
+          make("span", "", `已同步 ${syncedAssets.length} 个资产（画布关联资产自动同步）`),
+          button(showAllSyncedAssets ? "收起明细" : "查看明细", () => {
+            showAllSyncedAssets = !showAllSyncedAssets;
+            renderListFromInspection(inspected);
+          })
+        );
+        listWrap.append(sum);
+        if (showAllSyncedAssets) {
+          for (const aRow of syncedAssets) renderAssetRow(aRow);
+        }
+      } else if (!activeAssets.length) {
+        listWrap.append(make("li", "gh-sync-assets-summary", "本机暂无已关联资产"));
       }
-      aMeta.append(
-        make("span", "sync-board-title", "创作资产库（角色 / 场景 / 道具）"),
-        make("span", "sync-board-sub", aSub.join(" · "))
-      );
-      const [aTxt, aCls] = pillMeta[aInfo.status] || ["已同步", "is-synced"];
-      const aActs = make("div", "sync-board-actions");
-      aActs.append(make("span", `sync-pill ${aCls}`, aTxt));
-      if (aInfo.status !== "synced") {
-        aActs.append(button(aInfo.status === "conflict" ? "处理冲突" : "同步资产", async () => {
-          await syncAll({ interactive: true, silentUpToDate: false });
-          if ($("dialog")?.open) {
-            const next = await inspectStatus({ fetchRemote: true });
-            renderListFromInspection(next);
-          }
-        }, aInfo.status === "conflict" ? "danger-primary" : ""));
-      }
-      aRow.append(aMeta, aActs);
-      listWrap.append(aRow);
     };
 
     topCard.append(topHead, metaLine, topActs);
@@ -13027,6 +13575,9 @@ initCanvasSearchAndHelpers();
     syncAll,
     pushSingleBoard,
     pullSingleBoard,
+    pullAllCloudBoards,
+    pullSingleAsset,
+    pullAllCloudAssets,
     deleteBoardFromCloud,
     hasBoardInCloud,
     inspectStatus,
