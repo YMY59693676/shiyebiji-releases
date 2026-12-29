@@ -11133,7 +11133,7 @@ initCanvasSearchAndHelpers();
     return (custom || "https://api.github.com").replace(/\/+$/, "");
   }
 
-  async function ghRequest(cfg, apiPath, { method = "GET", body = null, timeoutMs = 12000, retries = 2 } = {}) {
+  async function ghRequest(cfg, apiPath, { method = "GET", body = null, timeoutMs = 20000, retries = 2 } = {}) {
     const url = `${apiBaseUrl()}${apiPath}`;
     let lastErr = null;
     for (let attempt = 0; attempt <= retries; attempt++) {
@@ -11180,17 +11180,28 @@ initCanvasSearchAndHelpers();
     if (res.status === 403) return "令牌权限不足，请确认已勾选该仓库的 Contents 读写权限";
     if (res.status === 404) return "未找到该仓库，请检查「用户名/仓库名」是否正确";
     if (res.status === 409) return "云端文件刚被另一台设备更新，请重试同步";
-    if (res.status === 422) return "请求参数校验失败，请检查仓库分支名";
+    if (res.status === 422) return `请求被 GitHub 拒绝（HTTP 422：${res.data?.message || "请检查仓库分支或文件冲突"}）`;
     return res.data?.message || `GitHub 返回异常（HTTP ${res.status}）`;
   }
 
   async function readRepoJson(cfg, filePath) {
     const encodedPath = filePath.split("/").map(encodeURIComponent).join("/");
-    const res = await ghRequest(cfg, `/repos/${encodeURIComponent(cfg.owner)}/${encodeURIComponent(cfg.repo)}/contents/${encodedPath}?ref=${encodeURIComponent(cfg.branch || "main")}`);
+    const res = await ghRequest(cfg, `/repos/${encodeURIComponent(cfg.owner)}/${encodeURIComponent(cfg.repo)}/contents/${encodedPath}?ref=${encodeURIComponent(cfg.branch || "main")}`, {
+      timeoutMs: 25000,
+    });
     if (res.status === 404) return { ok: true, missing: true, sha: "", data: null };
     if (!res.ok) return { ok: false, status: res.status, error: explainGhError(res) };
     try {
-      const text = base64ToUtf8(res.data?.content || "");
+      let b64 = String(res.data?.content || "");
+      // GitHub Contents API omits `content` for files > 1 MB; fall back to Git Blobs API (up to 100 MB)
+      if (!b64.trim() && res.data?.sha) {
+        const blobRes = await ghRequest(cfg, `/repos/${encodeURIComponent(cfg.owner)}/${encodeURIComponent(cfg.repo)}/git/blobs/${encodeURIComponent(res.data.sha)}`, {
+          timeoutMs: 45000,
+        });
+        if (!blobRes.ok) return { ok: false, status: blobRes.status, error: explainGhError(blobRes) };
+        b64 = String(blobRes.data?.content || "");
+      }
+      const text = base64ToUtf8(b64);
       return { ok: true, missing: false, sha: String(res.data?.sha || ""), data: JSON.parse(text) };
     } catch {
       return { ok: false, status: 500, error: `解析云端文件 ${filePath} 失败` };
@@ -11199,17 +11210,32 @@ initCanvasSearchAndHelpers();
 
   async function writeRepoJson(cfg, filePath, obj, sha = "", message = "Sync from ShiyeBiji") {
     const encodedPath = filePath.split("/").map(encodeURIComponent).join("/");
-    const payload = {
-      message,
-      content: utf8ToBase64(JSON.stringify(obj)),
-      branch: cfg.branch || "main",
+    const contentB64 = utf8ToBase64(JSON.stringify(obj));
+    const doPut = async useSha => {
+      const payload = {
+        message,
+        content: contentB64,
+        branch: cfg.branch || "main",
+      };
+      if (useSha) payload.sha = useSha;
+      return ghRequest(cfg, `/repos/${encodeURIComponent(cfg.owner)}/${encodeURIComponent(cfg.repo)}/contents/${encodedPath}`, {
+        method: "PUT",
+        body: payload,
+        timeoutMs: 45000,
+        retries: 2,
+      });
     };
-    if (sha) payload.sha = sha;
-    const res = await ghRequest(cfg, `/repos/${encodeURIComponent(cfg.owner)}/${encodeURIComponent(cfg.repo)}/contents/${encodedPath}`, {
-      method: "PUT",
-      body: payload,
-      retries: 1,
-    });
+    let res = await doPut(sha);
+    // If GitHub says 422 ("sha wasn't supplied") or 409 because a previous attempt already created/updated the file, fetch fresh sha and retry once
+    if (!res.ok && (res.status === 422 || res.status === 409)) {
+      const fresh = await ghRequest(cfg, `/repos/${encodeURIComponent(cfg.owner)}/${encodeURIComponent(cfg.repo)}/contents/${encodedPath}?ref=${encodeURIComponent(cfg.branch || "main")}`, {
+        timeoutMs: 20000,
+        retries: 1,
+      });
+      if (fresh.ok && fresh.data?.sha && fresh.data.sha !== sha) {
+        res = await doPut(String(fresh.data.sha));
+      }
+    }
     if (!res.ok) return { ok: false, status: res.status, error: explainGhError(res) };
     return { ok: true, sha: String(res.data?.content?.sha || "") };
   }
@@ -12214,16 +12240,22 @@ initCanvasSearchAndHelpers();
         return { ok: false, status: "conflict", conflict: res.conflict };
       }
       if (!res.ok) {
-        saveConfig({ lastError: res.error || "同步失败" });
+        const msg = res.error || "同步失败";
+        saveConfig({ lastError: msg });
+        if (interactive) showToast(`上传「${board.title || "画布"}」失败：${msg}`, "error");
         return res;
       }
       const idxRes = await saveIndexWithRetry(cfg, idx => { idx.boards[board.id] = res.meta; }, baselines);
       if (!idxRes.ok) {
-        saveConfig({ lastError: idxRes.error || "更新云端目录失败" });
+        const msg = idxRes.error || "更新云端目录失败";
+        saveConfig({ lastError: msg });
+        if (interactive) showToast(`更新云端目录失败：${msg}`, "error");
         return idxRes;
       }
       if (idxRes.index) lastRemoteIndex = idxRes.index;
       saveBaselines(baselines);
+      boardDirtyFormal.delete(board.id);
+      boardLastContentSig.set(board.id, computeBoardContentSig(board));
       boardStatusMap.set(board.id, "synced");
       pendingConflicts = pendingConflicts.filter(c => !(c.kind === "board" && c.boardId === board.id));
       recomputeUnsyncedHint();
@@ -12233,6 +12265,7 @@ initCanvasSearchAndHelpers();
     } catch (err) {
       const msg = String(err?.message || err || "同步失败");
       saveConfig({ lastError: msg });
+      if (interactive) showToast(`上传「${board.title || "画布"}」失败：${msg}`, "error");
       return { ok: false, error: msg };
     } finally {
       syncInFlight = false;
@@ -12265,6 +12298,7 @@ initCanvasSearchAndHelpers();
       if (!remoteIndex.boards || typeof remoteIndex.boards !== "object") remoteIndex.boards = {};
 
       const conflicts = [];
+      const uploadErrors = [];
       const pushedBoardMetas = {};
       let pulledCount = 0;
       let pushedCount = 0;
@@ -12357,6 +12391,8 @@ initCanvasSearchAndHelpers();
             boardDirtyFormal.delete(bid);
             boardLastContentSig.set(bid, computeBoardContentSig(localBoard));
             boardStatusMap.set(bid, "synced");
+          } else {
+            uploadErrors.push(`「${localBoard.title || bid}」：${pRes.error || "上传失败"}`);
           }
           continue;
         }
@@ -12394,6 +12430,8 @@ initCanvasSearchAndHelpers();
               boardDirtyFormal.delete(bid);
               boardLastContentSig.set(bid, computeBoardContentSig(localBoard));
               boardStatusMap.set(bid, "synced");
+            } else {
+              uploadErrors.push(`「${localBoard.title || bid}」：${pRes.error || "上传失败"}`);
             }
           } else if (!localChanged && remoteChanged) {
             const fileName = remoteMeta.file || await safeBoardFileName(bid);
@@ -12676,10 +12714,15 @@ initCanvasSearchAndHelpers();
       pendingConflicts = conflicts;
       pendingCloudBoardCount = nextPendingBoards;
       pendingCloudAssetCount = nextPendingAssets;
-      hasLocalUnsyncedHint = conflicts.length > 0;
-      saveConfig({ lastSyncAt: Date.now(), lastError: "" });
+      hasLocalUnsyncedHint = conflicts.length > 0 || uploadErrors.length > 0;
+      saveConfig({ lastSyncAt: pushedCount > 0 || pulledCount > 0 || !uploadErrors.length ? Date.now() : cfg.lastSyncAt, lastError: uploadErrors[0] || "" });
       if (!$("home").hidden) renderHome();
       updateSaveStatusUI();
+
+      if (uploadErrors.length > 0) {
+        if (interactive) showToast(`部分画布上传失败：${uploadErrors[0]}`, "error");
+        return { ok: false, error: uploadErrors[0], uploadErrors, pushedCount, pulledCount, pendingCloudBoards: nextPendingBoards, pendingCloudAssets: nextPendingAssets, conflicts };
+      }
 
       if (conflicts.length > 0) {
         if (interactive) openConflictDialog(conflicts);
@@ -13152,6 +13195,8 @@ initCanvasSearchAndHelpers();
     );
     const metaLine = make("p", "desktop-settings-meta",
       `设备名「${cfg.deviceName}」· 上次同步：${formatDesktopTime(cfg.lastSyncAt)} · 本地修改默认暂存本机，按 Ctrl+S 上传云端`);
+    const errLine = make("p", "gh-sync-status-line", cfg.lastError ? `上次异常：${cfg.lastError}` : "");
+    errLine.hidden = !cfg.lastError;
     const topActs = make("div", "desktop-settings-actions");
     const listWrap = make("ul", "sync-board-list");
     listWrap.append(make("li", "sync-guide-box", "正在比对本机画布与 GitHub 私有仓状态…"));
@@ -13172,6 +13217,8 @@ initCanvasSearchAndHelpers();
       metaLine.textContent = dlSummaryParts.length
         ? `设备名「${latestCfg.deviceName}」· 云端有 ${dlSummaryParts.join("、")}（默认不自动下载，可下方按需下载）`
         : `设备名「${latestCfg.deviceName}」· 上次同步：${formatDesktopTime(latestCfg.lastSyncAt)} · 已关联工程直接同步，本机修改按 Ctrl+S 上传`;
+      errLine.textContent = latestCfg.lastError ? `上次异常：${latestCfg.lastError}` : "";
+      errLine.hidden = !latestCfg.lastError;
 
       const ov = inspected?.overallStatus || "synced";
       if (ov === "conflict") {
@@ -13409,15 +13456,19 @@ initCanvasSearchAndHelpers();
               }
             }, "primary"));
           } else if (row.status === "local-newer") {
-            acts.append(button("上传", async () => {
+            const upBtn = button("上传", async () => {
               const b = state.boards.find(x => x.id === row.id);
               if (!b) return;
+              upBtn.disabled = true;
+              upBtn.textContent = "上传中…";
               const res = await pushSingleBoard(b, { interactive: true });
+              if (res?.ok) showToast(`已上传「${b.title || "未命名画布"}」至 GitHub`);
               if (res?.status !== "conflict" && $("dialog")?.open) {
                 const next = await inspectStatus({ fetchRemote: true });
                 renderListFromInspection(next);
               }
-            }));
+            });
+            acts.append(upBtn);
           } else if (row.status === "conflict") {
             acts.append(button("处理冲突", async () => {
               const hit = pendingConflicts.find(c => c.kind === "board" && (c.boardId === row.id || c.localBoardId === row.id || (row.remoteId && c.boardId === row.remoteId)));
@@ -13497,7 +13548,7 @@ initCanvasSearchAndHelpers();
       }
     };
 
-    topCard.append(topHead, metaLine, topActs);
+    topCard.append(topHead, metaLine, errLine, topActs);
     wrap.append(topCard, listWrap);
 
     const foot = make("div", "prefs-footer");
